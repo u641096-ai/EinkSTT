@@ -548,18 +548,20 @@ processAudio(autoClose = true)
 }
 }
 
+
+
     private fun saveTextAndExit(text: String) {
         try {
             val firstSentence = text.split(".", "!", "?", "\n").firstOrNull { it.trim().isNotEmpty() } ?: text
             val cleanChars = firstSentence.filter { it.isLetterOrDigit() }
             val keyword = cleanChars.take(10).ifEmpty { "메모" }
             val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
-            val fileName = "stt${dateStr}_${keyword}.txt"
+            val fileName = "stt" + dateStr + "_" + keyword + ".txt"
             val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
             if (!dir.exists()) dir.mkdirs()
             File(dir, fileName).appendText(text + "\n")
             audioFile?.delete()
-            Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "저장됨: " + fileName, Toast.LENGTH_SHORT).show()
             finish()
         } catch (_: Exception) {
             statusView.text = "[ 기타오류! ]"
