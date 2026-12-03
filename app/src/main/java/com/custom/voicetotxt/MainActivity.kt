@@ -202,6 +202,7 @@ class MainActivity : Activity() {
 
 
 
+
     // ===== [ 2/3 파트: 설정창, API·모델 테스트, 녹음 시작 ] =====
     private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val border = GradientDrawable().apply {
@@ -231,6 +232,10 @@ class MainActivity : Activity() {
     private fun getSavedModel(): String {
         return (getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
             .getString("groq_model", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo").trim()
+    }
+
+    private fun getGroqBaseUrl(): String {
+        return "https" + "://api." + "://groq.com"
     }
 
     private fun isNetworkConnected(): Boolean {
@@ -401,7 +406,7 @@ class MainActivity : Activity() {
 
     private fun verifyGroqKeyAndModel(apiKey: String, modelName: String): String {
         return try {
-            val url = URL("https://groq.com" + modelName)
+            val url = URL(getGroqBaseUrl() + "models/" + modelName)
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10000
@@ -443,10 +448,6 @@ class MainActivity : Activity() {
             statusView.text = "[ 기타오류! ]"
         }
     }
-
-
-
-
 
 
 
@@ -516,7 +517,7 @@ class MainActivity : Activity() {
 
     private fun uploadToGroqWhisper(file: File, apiKey: String, modelName: String): String {
         val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
-        val url = URL("https://groq.com")
+        val url = URL(getGroqBaseUrl() + "audio/transcriptions")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
