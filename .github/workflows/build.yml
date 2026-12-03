@@ -4,7 +4,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -12,10 +11,164 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.2'
-      - name: Accept Android Licenses & Build APK
+      - name: Generate Project & Build APK
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "VoiceToTxt"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.1.4' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.10' apply false
+          }
+          EOF
+
+          mkdir -p app/src/main/java/com/custom/voicetotxt
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.custom.voicetotxt'
+              compileSdk 33
+              defaultConfig {
+                  applicationId "com.custom.voicetotxt"
+                  minSdk 26
+                  targetSdk 29
+                  versionCode 1
+                  versionName "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = '17' }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://android.com">
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+              <application
+                  android:label="VoiceToTxt"
+                  android:requestLegacyExternalStorage="true"
+                  android:theme="@android:style/Theme.Translucent.NoTitleBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/custom/voicetotxt/MainActivity.kt
+          package com.custom.voicetotxt
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.media.AudioManager
+          import android.media.ToneGenerator
+          import android.os.Bundle
+          import android.os.Environment
+          import android.speech.RecognizerIntent
+          import android.widget.Toast
+          import java.io.File
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          class MainActivity : Activity() {
+              private val REQ_CODE_SPEECH = 100
+              private val REQ_CODE_PERM = 200
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_CODE_PERM)
+                  } else {
+                      launchSpeechRecognizer()
+                  }
+              }
+
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  if (requestCode == REQ_CODE_PERM && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                      launchSpeechRecognizer()
+                  } else {
+                      Toast.makeText(this, "저장소 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
+                      finish()
+                  }
+              }
+
+              private fun launchSpeechRecognizer() {
+                  beep(ToneGenerator.TONE_PROP_BEEP, 150)
+                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+                  }
+                  try {
+                      startActivityForResult(intent, REQ_CODE_SPEECH)
+                  } catch (e: Exception) {
+                      Toast.makeText(this, "FUTO 음성인식 앱을 찾을 수 없습니다.", Toast.LENGTH_SHORT).show()
+                      finish()
+                  }
+              }
+
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == REQ_CODE_SPEECH && resultCode == RESULT_OK && data != null) {
+                      val fullText = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+                      if (!fullText.isNullOrEmpty()) {
+                          saveToTxt(fullText)
+                      }
+                  }
+                  finish()
+              }
+
+              private fun saveToTxt(text: String) {
+                  try {
+                      val firstWord = text.split("\\s+".toRegex()).firstOrNull() ?: "메모"
+                      val keyword = firstWord.replace(Regex("[\\\\/:*?\"<>|.]"), "")
+                      val dateStr = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
+                      val fileName = "${keyword}_${dateStr}.txt"
+                      val docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+                      if (!docsDir.exists()) docsDir.mkdirs()
+                      File(docsDir, fileName).appendText(text + "\n")
+                      beep(ToneGenerator.TONE_PROP_ACK, 200)
+                      Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
+                  } catch (e: Exception) {
+                      beep(ToneGenerator.TONE_PROP_NACK, 300)
+                      Toast.makeText(this, "저장 오류: ${e.message}", Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              private fun beep(toneType: Int, durationMs: Int) {
+                  try {
+                      val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+                      toneGen.startTone(toneType, durationMs)
+                  } catch (_: Exception) {}
+              }
+          }
+          EOF
+
           gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
