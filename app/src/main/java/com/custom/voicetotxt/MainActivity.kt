@@ -1,4 +1,4 @@
-// ===== [ 1/2 파트: 화면 UI 및 초기화 ] =====
+// ===== [ 1/3 파트: 패키지, 임포트, 메인 화면 구성 ] =====
 package com.custom.voicetotxt
 
 import android.Manifest
@@ -119,7 +119,7 @@ class MainActivity : Activity() {
         topBar.addView(settingBtn)
 
         modelView = TextView(this).apply {
-            text = "Model: ${getSavedModel()}"
+            text = "Model: " + getSavedModel()
             textSize = 13f
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
@@ -199,7 +199,10 @@ class MainActivity : Activity() {
 
 
 
-// ===== [ 2/2 파트: 설정창, 연결 테스트, WAV 전송 및 파일 저장 ] =====
+
+
+
+    // ===== [ 2/3 파트: 설정창, API·모델 테스트, 녹음 시작 ] =====
     private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val border = GradientDrawable().apply {
             setColor(Color.WHITE)
@@ -357,7 +360,7 @@ class MainActivity : Activity() {
                     testResultView.text = "▶ 결과: API Key를 먼저 입력하세요."
                     return@setOnClickListener
                 }
-                testResultView.text = "▶ 확인중... ($testModel)"
+                testResultView.text = "▶ 확인중... (" + testModel + ")"
                 Thread {
                     val res = verifyGroqKeyAndModel(testKey, testModel)
                     runOnUiThread { testResultView.text = res }
@@ -389,7 +392,7 @@ class MainActivity : Activity() {
                     .putString("groq_api_key", newKey)
                     .putString("groq_model", newModel)
                     .apply()
-                modelView.text = "Model: $newModel"
+                modelView.text = "Model: " + newModel
                 checkReadyAndStart()
             }
             .setNegativeButton("취소", null)
@@ -398,21 +401,22 @@ class MainActivity : Activity() {
 
     private fun verifyGroqKeyAndModel(apiKey: String, modelName: String): String {
         return try {
-            val url = URL("https://groq.com")
+            val url = URL("https://groq.com" + modelName)
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10000
                 readTimeout = 10000
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Authorization", "Bearer " + apiKey)
             }
-            when (conn.responseCode) {
-                200 -> "▶ 사용 가능! ($modelName 정상)"
+            val code = conn.responseCode
+            when (code) {
+                200 -> "▶ 사용 가능! (" + modelName + " 정상)"
                 401 -> "▶ 실패: API 키가 유효하지 않음 (401)"
                 404 -> "▶ 실패: 존재하지 않는 모델명 (404)"
-                else -> "▶ 실패: 서버 응답 오류 (HTTP ${conn.responseCode})"
+                else -> "▶ 실패: 서버 응답 오류 (HTTP " + code + ")"
             }
         } catch (e: Exception) {
-            "▶ 실패: 네트워크 오류 (${e.message})"
+            "▶ 실패: 네트워크 오류 (" + e.message + ")"
         }
     }
 
@@ -440,6 +444,16 @@ class MainActivity : Activity() {
         }
     }
 
+
+
+
+
+
+
+
+
+
+    // ===== [ 3/3 파트: WAV 전송, 텍스트 저장 및 앱 종료 ] =====
     private fun processAudio(autoClose: Boolean) {
         if (isProcessing) return
         if (!isNetworkConnected()) {
@@ -467,88 +481,95 @@ class MainActivity : Activity() {
         if (file == null || !file.exists() || file.length() < 500) {
             statusView.text = "[ 기타오류! ]"
             return
-}
-isProcessing = true
-statusView.text = "[ 전송중.. ]"
-val modelName = getSavedModel()
-Thread {
-try {
-val text = uploadToGroqWhisper(file, apiKey, modelName)
-runOnUiThread {
-isProcessing = false
-if (text.isNotEmpty()) {
-receivedText = text
-statusView.text = "[ 수신 완료! ]"
-if (autoClose) {
-saveTextAndExit(text)
-} else {
-resultEdit.setText(text)
-resultEdit.visibility = View.VISIBLE
-}
-} else {
-statusView.text = "[ 전송실패! (빈응답) ]"
-}
-}
-} catch (e: Exception) {
-runOnUiThread {
-isProcessing = false
-statusView.text = if (!isNetworkConnected()) "[ 연결확인! ]" else "[ 전송실패! (${e.message}) ]"
-}
-}
-}.start()
-}
-private fun uploadToGroqWhisper(file: File, apiKey: String, modelName: String): String {
-val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
-val url = URL("groq.com")
-val conn = (url.openConnection() as HttpURLConnection).apply {
-requestMethod = "POST"
-doOutput = true
-doInput = true
-useCaches = false
-connectTimeout = 15000
-readTimeout = 30000
-setRequestProperty("Authorization", "Bearer $apiKey")
-setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-}
-DataOutputStream(conn.outputStream).use { out ->
-out.writeBytes("--$boundary\r\n")
-out.writeBytes("Content-Disposition: form-data; name="model"\r\n\r\n")
-out.writeBytes("$modelName\r\n")
-out.writeBytes("--$boundary\r\n")
-out.writeBytes("Content-Disposition: form-data; name="language"\r\n\r\n")
-out.writeBytes("ko\r\n")
-out.writeBytes("--$boundary\r\n")
-out.writeBytes("Content-Disposition: form-data; name="file"; filename="voice.wav"\r\n")
-out.writeBytes("Content-Type: audio/wav\r\n\r\n")
-FileInputStream(file).use { fis ->
-val buf = ByteArray(4096)
-var len: Int
-while (fis.read(buf).also { len = it } != -1) {
-out.write(buf, 0, len)
-}
-}
-out.writeBytes("\r\n--$boundary--\r\n")
-out.flush()
-}
-val code = conn.responseCode
-val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-val response = BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
-if (code !in 200..299) {
-throw RuntimeException("HTTP $code")
-}
-return JSONObject(response).optString("text", "").trim()
-}
-private fun handleManualClose() {
-if (isProcessing) return
-if (receivedText.isNotEmpty()) {
-val edited = if (resultEdit.visibility == View.VISIBLE) resultEdit.text.toString().trim() else receivedText
-saveTextAndExit(edited.ifEmpty { receivedText })
-} else {
-processAudio(autoClose = true)
-}
-}
+        }
 
+        isProcessing = true
+        statusView.text = "[ 전송중.. ]"
+        val modelName = getSavedModel()
 
+        Thread {
+            try {
+                val text = uploadToGroqWhisper(file, apiKey, modelName)
+                runOnUiThread {
+                    isProcessing = false
+                    if (text.isNotEmpty()) {
+                        receivedText = text
+                        statusView.text = "[ 수신 완료! ]"
+                        if (autoClose) {
+                            saveTextAndExit(text)
+                        } else {
+                            resultEdit.setText(text)
+                            resultEdit.visibility = View.VISIBLE
+                        }
+                    } else {
+                        statusView.text = "[ 전송실패! (빈응답) ]"
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isProcessing = false
+                    statusView.text = if (!isNetworkConnected()) "[ 연결확인! ]" else "[ 전송실패! (" + e.message + ") ]"
+                }
+            }
+        }.start()
+    }
+
+    private fun uploadToGroqWhisper(file: File, apiKey: String, modelName: String): String {
+        val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
+        val url = URL("https://groq.com")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            doInput = true
+            useCaches = false
+            connectTimeout = 15000
+            readTimeout = 30000
+            setRequestProperty("Authorization", "Bearer " + apiKey)
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary)
+        }
+
+        DataOutputStream(conn.outputStream).use { out ->
+            out.writeBytes("--" + boundary + "\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"model\"\r\n\r\n")
+            out.writeBytes(modelName + "\r\n")
+
+            out.writeBytes("--" + boundary + "\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"language\"\r\n\r\n")
+            out.writeBytes("ko\r\n")
+
+            out.writeBytes("--" + boundary + "\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n")
+            out.writeBytes("Content-Type: audio/wav\r\n\r\n")
+
+            FileInputStream(file).use { fis ->
+                val buf = ByteArray(4096)
+                var len: Int
+                while (fis.read(buf).also { len = it } != -1) {
+                    out.write(buf, 0, len)
+                }
+            }
+            out.writeBytes("\r\n--" + boundary + "--\r\n")
+            out.flush()
+        }
+
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val response = BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
+        if (code !in 200..299) {
+            throw RuntimeException("HTTP " + code)
+        }
+        return JSONObject(response).optString("text", "").trim()
+    }
+
+    private fun handleManualClose() {
+        if (isProcessing) return
+        if (receivedText.isNotEmpty()) {
+            val edited = if (resultEdit.visibility == View.VISIBLE) resultEdit.text.toString().trim() else receivedText
+            saveTextAndExit(edited.ifEmpty { receivedText })
+        } else {
+            processAudio(autoClose = true)
+        }
+    }
 
     private fun saveTextAndExit(text: String) {
         try {
