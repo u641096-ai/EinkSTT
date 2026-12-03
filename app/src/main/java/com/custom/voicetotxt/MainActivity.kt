@@ -2,56 +2,67 @@ package com.custom.voicetotxt
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.media.AudioManager
+import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.DataOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : Activity(), RecognitionListener {
-    private var recognizer: SpeechRecognizer? = null
-    private val buffer = StringBuilder()
-    private var firstChunk = ""
-    private var currentPartial = ""
-    private lateinit var statusView: TextView
-    private lateinit var testView: TextView
-    private var isTestVisible = false
-    private var isDone = false
+class MainActivity : Activity() {
+    private var recorder: MediaRecorder? = null
+    private var audioFile: File? = null
+    private var isRecording = false
+    private var isProcessing = false
+    private var receivedText = ""
 
-    private var speechStartTime = 0L
-    private var lastSpeechEndTime = 0L
+    private lateinit var statusView: TextView
+    private lateinit var modelView: TextView
+    private lateinit var resultEdit: EditText
 
     private val handler = Handler(Looper.getMainLooper())
-    private val restartRunnable = Runnable { startListeningNow(false) }
-    private val recreateRunnable = Runnable { startListeningNow(true) }
-    private val silenceTimeoutMs = 10 * 60 * 1000L
-    private val autoSleepRunnable = Runnable { finishAndSave() }
+    private val maxRecordMs = 10 * 60 * 1000L
+    private val autoTimeoutRunnable = Runnable { processAudio(autoClose = true) }
 
-    private lateinit var audioManager: AudioManager
-    private var isMuted = false
-    private var origMusicVol = 0
-    private var origNotifVol = 0
-    private var origSystemVol = 0
+    private val netWatchRunnable = object : Runnable {
+        override fun run() {
+            if (!isRecording && !isProcessing && receivedText.isEmpty()) {
+                checkReadyAndStart()
+                if (!isRecording) {
+                    handler.postDelayed(this, 1500)
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,22 +77,56 @@ class MainActivity : Activity(), RecognitionListener {
             setBackgroundDrawableResource(android.R.color.white)
         }
 
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        muteSystemBeeps()
-
         val rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
-            setPadding(36, 36, 36, 36)
+            setPadding(36, 32, 36, 32)
+        }
+
+        val topBar = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 6, 0, 8)
+            }
         }
 
         statusView = TextView(this).apply {
-            text = "[ 준비중.. ]"
-            textSize = 24f
+            text = "[ 연결확인! ]"
+            textSize = 23f
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 10, 0, 30)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+            setOnClickListener {
+                if (!isRecording && !isProcessing) checkReadyAndStart()
+            }
+        }
+
+        val settingBtn = createEinkButton("설정", 13f, 20, 10).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.END or Gravity.CENTER_VERTICAL
+            )
+            setOnClickListener { showSettingsDialog() }
+        }
+
+        topBar.addView(statusView)
+        topBar.addView(settingBtn)
+
+        modelView = TextView(this).apply {
+            text = "Model: ${getSavedModel()}"
+            textSize = 13f
+            setTextColor(Color.BLACK)
+            setBackgroundColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 20)
         }
 
         val boxBorder = GradientDrawable().apply {
@@ -92,7 +137,7 @@ class MainActivity : Activity(), RecognitionListener {
 
         val scrollView = ScrollView(this).apply {
             background = boxBorder
-            setPadding(28, 28, 28, 28)
+            setPadding(26, 26, 26, 26)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -102,16 +147,16 @@ class MainActivity : Activity(), RecognitionListener {
             }
         }
 
-        testView = TextView(this).apply {
-            text = ""
+        resultEdit = EditText(this).apply {
+            setText("")
             textSize = 18f
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
-            gravity = Gravity.START
+            gravity = Gravity.START or Gravity.TOP
             visibility = View.GONE
         }
 
-        scrollView.addView(testView)
+        scrollView.addView(resultEdit)
 
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -123,38 +168,39 @@ class MainActivity : Activity(), RecognitionListener {
             )
         }
 
-        val testBtn = createEinkButton("녹음 확인").apply {
-            setOnClickListener {
-                isTestVisible = !isTestVisible
-                testView.visibility = if (isTestVisible) View.VISIBLE else View.GONE
-                updateTestText()
-            }
+        val autoSaveBtn = createEinkButton("자동/저장", 15f, 26, 18).apply {
+            setOnClickListener { processAudio(autoClose = true) }
         }
 
-        val spacer = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(28, 1)
+        val manualCheckBtn = createEinkButton("수동/확인", 15f, 26, 18).apply {
+            setOnClickListener { processAudio(autoClose = false) }
         }
 
-        val closeBtn = createEinkButton("저장 닫기").apply {
-            setOnClickListener { finishAndSave() }
+        val manualCloseBtn = createEinkButton("수동/닫기", 15f, 26, 18).apply {
+            setOnClickListener { handleManualClose() }
         }
 
-        btnRow.addView(testBtn)
-        btnRow.addView(spacer)
-        btnRow.addView(closeBtn)
+        val sp1 = View(this).apply { layoutParams = LinearLayout.LayoutParams(16, 1) }
+        val sp2 = View(this).apply { layoutParams = LinearLayout.LayoutParams(16, 1) }
 
-        rootLayout.addView(statusView)
+        btnRow.addView(autoSaveBtn)
+        btnRow.addView(sp1)
+        btnRow.addView(manualCheckBtn)
+        btnRow.addView(sp2)
+        btnRow.addView(manualCloseBtn)
+
+        rootLayout.addView(topBar)
+        rootLayout.addView(modelView)
         rootLayout.addView(scrollView)
         rootLayout.addView(btnRow)
         setContentView(rootLayout)
-
-        resetAutoSleepTimer()
 
         val perms = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.WRITE_EXTERNAL_STORAGE)
         if (perms.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             requestPermissions(perms, 100)
         } else {
-            startListeningNow(true)
+            checkReadyAndStart()
+            if (!isRecording) handler.postDelayed(netWatchRunnable, 1500)
         }
     }
 
@@ -164,13 +210,7 @@ class MainActivity : Activity(), RecognitionListener {
 
 
 
-        private fun resetAutoSleepTimer() {
-        if (isDone) return
-        handler.removeCallbacks(autoSleepRunnable)
-        handler.postDelayed(autoSleepRunnable, silenceTimeoutMs)
-    }
-
-    private fun createEinkButton(label: String): Button {
+        private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val border = GradientDrawable().apply {
             setColor(Color.WHITE)
             setStroke(2, Color.BLACK)
@@ -178,7 +218,7 @@ class MainActivity : Activity(), RecognitionListener {
         }
         return Button(this).apply {
             text = label
-            textSize = 16f
+            textSize = size
             setTextColor(Color.BLACK)
             background = border
             stateListAnimator = null
@@ -186,248 +226,326 @@ class MainActivity : Activity(), RecognitionListener {
             minimumWidth = 0
             minHeight = 0
             minimumHeight = 0
-            setPadding(36, 18, 36, 18)
+            setPadding(padH, padV, padH, padV)
         }
     }
 
-    private fun muteSystemBeeps() {
-        if (isMuted) return
-        try {
-            origMusicVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            origNotifVol = audioManager.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
-            origSystemVol = audioManager.getStreamVolume(AudioManager.STREAM_SYSTEM)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-            audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0)
-            audioManager.setStreamVolume(AudioManager.STREAM_SYSTEM, 0, 0)
-            isMuted = true
-        } catch (_: Exception) {}
+    private fun getSavedApiKey(): String {
+        return getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getString("groq_api_key", "") ?: ""
     }
 
-    private fun restoreSystemBeepsDelayed() {
-        Handler(Looper.getMainLooper()).postDelayed({
-            if (!isMuted) return@postDelayed
-            try {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, origMusicVol, 0)
-                audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, origNotifVol, 0)
-                audioManager.setStreamVolume(AudioManager.STREAM_SYSTEM, origSystemVol, 0)
-                isMuted = false
-            } catch (_: Exception) {}
-        }, 800)
+    private fun getSavedModel(): String {
+        return getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getString("groq_model", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo"
     }
 
-    private fun updateTestText() {
-        if (!isTestVisible) return
-        val sep = if (buffer.isEmpty() || currentPartial.isEmpty()) "" else " "
-        val combined = (buffer.toString() + sep + currentPartial).trim()
-        testView.text = if (combined.isEmpty()) "(인식 대기중)" else combined
+    private fun isNetworkConnected(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun checkReadyAndStart() {
+        if (isRecording || isProcessing) return
+        if (!isNetworkConnected()) {
+            statusView.text = "[ 연결확인! ]"
+            return
+        }
+        if (getSavedApiKey().isEmpty()) {
+            statusView.text = "[ API 입력 확인! ]"
+            return
+        }
+        startRecording()
+    }
+
+    private fun showSettingsDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 12)
+        }
+
+        val keyLabel = TextView(this).apply {
+            text = "Groq API Key (1회 저장 시 영구 유지)"
+            setTextColor(Color.BLACK)
+            textSize = 14f
+        }
+        val keyInput = EditText(this).apply {
+            hint = "gsk_..."
+            setText(getSavedApiKey())
+            setTextColor(Color.BLACK)
+        }
+
+        val modelLabel = TextView(this).apply {
+            text = "\n음성인식 모델 선택"
+            setTextColor(Color.BLACK)
+            textSize = 14f
+        }
+
+        val currentModel = getSavedModel()
+        val radioGroup = RadioGroup(this)
+        val rbTurbo = RadioButton(this).apply {
+            text = "whisper-large-v3-turbo (빠름/추천)"
+            setTextColor(Color.BLACK)
+            id = View.generateViewId()
+        }
+        val rbLarge = RadioButton(this).apply {
+            text = "whisper-large-v3 (고정밀)"
+            setTextColor(Color.BLACK)
+            id = View.generateViewId()
+        }
+        val rbCustom = RadioButton(this).apply {
+            text = "직접 입력"
+            setTextColor(Color.BLACK)
+            id = View.generateViewId()
+        }
+        radioGroup.addView(rbTurbo)
+        radioGroup.addView(rbLarge)
+        radioGroup.addView(rbCustom)
+
+        val customModelInput = EditText(this).apply {
+            hint = "모델명 직접 입력"
+            setTextColor(Color.BLACK)
+        }
+
+        when (currentModel) {
+            "whisper-large-v3-turbo" -> radioGroup.check(rbTurbo.id)
+            "whisper-large-v3" -> radioGroup.check(rbLarge.id)
+            else -> {
+                radioGroup.check(rbCustom.id)
+                customModelInput.setText(currentModel)
+            }
+        }
+
+        container.addView(keyLabel)
+        container.addView(keyInput)
+        container.addView(modelLabel)
+        container.addView(radioGroup)
+        container.addView(customModelInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("API 및 모델 설정")
+            .setView(container)
+            .setPositiveButton("저장") { _, _ ->
+                val newKey = keyInput.text.toString().trim()
+                val newModel = when (radioGroup.checkedRadioButtonId) {
+                    rbTurbo.id -> "whisper-large-v3-turbo"
+                    rbLarge.id -> "whisper-large-v3"
+                    else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
+                }
+                getSharedPreferences("stt_prefs", Context.MODE_PRIVATE).edit()
+                    .putString("groq_api_key", newKey)
+                    .putString("groq_model", newModel)
+                    .apply()
+                modelView.text = "Model: $newModel"
+                checkReadyAndStart()
+            }
+            .setNegativeButton("취소", null)
+            .show()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            startListeningNow(true)
+            checkReadyAndStart()
+            if (!isRecording) handler.postDelayed(netWatchRunnable, 1500)
         } else {
-            statusView.text = "[ 녹음실패! ]"
-            restoreSystemBeepsDelayed()
-            finish()
+            statusView.text = "[ 기타오류! ]"
         }
     }
 
-    private fun scheduleRestart(delayMs: Long, recreate: Boolean = false) {
-        if (isDone) return
-        handler.removeCallbacks(restartRunnable)
-        handler.removeCallbacks(recreateRunnable)
-        handler.postDelayed(if (recreate) recreateRunnable else restartRunnable, delayMs)
+    private fun startRecording() {
+        if (isRecording) return
+        try {
+            audioFile = File(cacheDir, "voice_record.m4a")
+            if (audioFile?.exists() == true) audioFile?.delete()
+
+            @Suppress("DEPRECATION")
+            recorder = MediaRecorder().apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioSamplingRate(16000)
+                setAudioEncodingBitRate(32000)
+                setOutputFile(audioFile?.absolutePath)
+                prepare()
+                start()
+            }
+            isRecording = true
+            statusView.text = "[ 녹음중.. ]"
+            handler.removeCallbacks(autoTimeoutRunnable)
+            handler.postDelayed(autoTimeoutRunnable, maxRecordMs)
+        } catch (_: Exception) {
+            isRecording = false
+            statusView.text = "[ 기타오류! ]"
+        }
     }
 
-    private fun startListeningNow(forceRecreate: Boolean) {
-        if (isDone) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            statusView.text = "[ 녹음실패! ]"
+    private fun stopRecordingOnly() {
+        handler.removeCallbacks(autoTimeoutRunnable)
+        if (!isRecording) return
+        try {
+            recorder?.stop()
+        } catch (_: Exception) {
+        } finally {
+            try {
+                recorder?.release()
+            } catch (_: Exception) {}
+            recorder = null
+            isRecording = false
+        }
+    }
+
+
+
+
+
+
+        private fun processAudio(autoClose: Boolean) {
+        if (isProcessing) return
+        if (!isNetworkConnected()) {
+            statusView.text = "[ 연결확인! ]"
             return
         }
-        if (forceRecreate || recognizer == null) {
+        val apiKey = getSavedApiKey()
+        if (apiKey.isEmpty()) {
+            statusView.text = "[ API 입력 확인! ]"
+            return
+        }
+
+        if (isRecording) {
+            stopRecordingOnly()
+        } else if (receivedText.isNotEmpty()) {
+            if (autoClose) {
+                val edited = if (resultEdit.visibility == View.VISIBLE) resultEdit.text.toString().trim() else receivedText
+                saveTextAndExit(edited.ifEmpty { receivedText })
+            }
+            return
+        }
+
+        val file = audioFile
+        if (file == null || !file.exists() || file.length() < 500) {
+            statusView.text = "[ 기타오류! ]"
+            return
+        }
+
+        isProcessing = true
+        statusView.text = "[ 전송중.. ]"
+        val modelName = getSavedModel()
+
+        Thread {
             try {
-                recognizer?.cancel()
-                recognizer?.destroy()
-            } catch (_: Exception) {}
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(this@MainActivity)
+                val text = uploadToGroqWhisper(file, apiKey, modelName)
+                runOnUiThread {
+                    isProcessing = false
+                    if (text.isNotEmpty()) {
+                        receivedText = text
+                        statusView.text = "[ 수신 완료! ]"
+                        if (autoClose) {
+                            saveTextAndExit(text)
+                        } else {
+                            resultEdit.setText(text)
+                            resultEdit.visibility = View.VISIBLE
+                        }
+                    } else {
+                        statusView.text = "[ 전송실패! ]"
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    isProcessing = false
+                    statusView.text = if (!isNetworkConnected()) "[ 연결확인! ]" else "[ 전송실패! ]"
+                }
             }
-        }
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 10000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
-        }
-        try {
-            recognizer?.startListening(intent)
-        } catch (_: Exception) {
-            scheduleRestart(200, true)
-        }
+        }.start()
     }
 
-
-
-
-
-
-
-
-        override fun onReadyForSpeech(params: Bundle?) {
-        if (statusView.text != "[ 녹음중.. ]") {
-            statusView.text = "[ 녹음중.. ]"
+    private fun uploadToGroqWhisper(file: File, apiKey: String, modelName: String): String {
+        val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
+        val url = URL("https://groq.com")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            doInput = true
+            useCaches = false
+            connectTimeout = 15000
+            readTimeout = 30000
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         }
-    }
 
-    override fun onBeginningOfSpeech() {
-        if (speechStartTime == 0L) {
-            speechStartTime = System.currentTimeMillis()
-        }
-    }
+        DataOutputStream(conn.outputStream).use { out ->
+            out.writeBytes("--$boundary\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"model\"\r\n\r\n")
+            out.writeBytes("$modelName\r\n")
 
-    override fun onRmsChanged(rmsdB: Float) {}
-    override fun onBufferReceived(buffer: ByteArray?) {}
-    override fun onEndOfSpeech() {}
+            out.writeBytes("--$boundary\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"language\"\r\n\r\n")
+            out.writeBytes("ko\r\n")
 
-    private fun appendChunk(rawText: String) {
-        val clean = rawText.trim().trimEnd('.')
-        if (clean.isEmpty()) return
-        if (firstChunk.isEmpty()) {
-            firstChunk = clean
-        }
-        if (buffer.isNotEmpty()) {
-            val start = if (speechStartTime > 0L) speechStartTime else System.currentTimeMillis()
-            val gap = start - lastSpeechEndTime
-            if (gap >= 3000L) {
-                buffer.append(". ")
-            } else {
-                buffer.append(" ")
+            out.writeBytes("--$boundary\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"voice.m4a\"\r\n")
+            out.writeBytes("Content-Type: audio/mp4\r\n\r\n")
+
+            FileInputStream(file).use { fis ->
+                val buf = ByteArray(4096)
+                var len: Int
+                while (fis.read(buf).also { len = it } != -1) {
+                    out.write(buf, 0, len)
+                }
             }
+            out.writeBytes("\r\n--$boundary--\r\n")
+            out.flush()
         }
-        buffer.append(clean)
-        lastSpeechEndTime = System.currentTimeMillis()
-        speechStartTime = 0L
-        saveTempBackup()
-        resetAutoSleepTimer()
+
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val response = BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
+        if (code !in 200..299) {
+            throw RuntimeException("HTTP $code")
+        }
+        return JSONObject(response).optString("text", "").trim()
     }
 
-    override fun onError(error: Int) {
-        if (isDone) return
-        if (currentPartial.isNotEmpty()) {
-            appendChunk(currentPartial)
-            currentPartial = ""
-            updateTestText()
-        }
-        if (error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-            statusView.text = "[ 녹음실패! ]"
-            scheduleRestart(300, true)
-        } else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
-            scheduleRestart(150, true)
+    private fun handleManualClose() {
+        if (isProcessing) return
+        if (receivedText.isNotEmpty()) {
+            val edited = if (resultEdit.visibility == View.VISIBLE) resultEdit.text.toString().trim() else receivedText
+            saveTextAndExit(edited.ifEmpty { receivedText })
         } else {
-            if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                statusView.text = "[ 오류! ]"
-            }
-            startListeningNow(false)
+            processAudio(autoClose = true)
         }
     }
 
-    override fun onResults(results: Bundle?) {
-        if (isDone) return
-        val part = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-        if (!part.isNullOrEmpty()) {
-            appendChunk(part)
-        }
-        currentPartial = ""
-        updateTestText()
-        startListeningNow(false)
-    }
-
-    override fun onPartialResults(partialResults: Bundle?) {
-        if (isDone) return
-        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-        if (!partial.isNullOrEmpty()) {
-            if (speechStartTime == 0L) {
-                speechStartTime = System.currentTimeMillis()
-            }
-            currentPartial = partial
-            resetAutoSleepTimer()
-            updateTestText()
+    private fun saveTextAndExit(text: String) {
+        try {
+            val firstSentence = text.split(".", "!", "?", "\n").firstOrNull { it.trim().isNotEmpty() } ?: text
+            val cleanChars = firstSentence.filter { it.isLetterOrDigit() }
+            val keyword = cleanChars.take(10).ifEmpty { "메모" }
+            val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
+            val fileName = "stt${dateStr}_${keyword}.txt"
+            val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, fileName).appendText(text + "\n")
+            audioFile?.delete()
+            Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
+            finish()
+        } catch (_: Exception) {
+            statusView.text = "[ 기타오류! ]"
         }
     }
-
-    override fun onEvent(eventType: Int, params: Bundle?) {}
 
     override fun onBackPressed() {
-        finishAndSave()
+        handleManualClose()
     }
 
     override fun onDestroy() {
-        isDone = true
         handler.removeCallbacksAndMessages(null)
-        try {
-            recognizer?.cancel()
-            recognizer?.destroy()
-            recognizer = null
-        } catch (_: Exception) {}
-        restoreSystemBeepsDelayed()
+        stopRecordingOnly()
         super.onDestroy()
-    }
-
-    private fun saveTempBackup() {
-        try {
-            val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
-            if (!dir.exists()) dir.mkdirs()
-            File(dir, ".autosave_temp.txt").writeText(buffer.toString())
-        } catch (_: Exception) {}
-    }
-
-    private fun finishAndSave() {
-        if (isDone) return
-        isDone = true
-        handler.removeCallbacksAndMessages(null)
-        try {
-            recognizer?.cancel()
-            recognizer?.destroy()
-            recognizer = null
-        } catch (_: Exception) {}
-
-        if (currentPartial.isNotEmpty()) {
-            appendChunk(currentPartial)
-            currentPartial = ""
-        }
-
-        val tempFile = File(Environment.getExternalStorageDirectory(), "VoiceMemo/.autosave_temp.txt")
-        var finalText = buffer.toString().trim()
-        if (finalText.isEmpty() && tempFile.exists()) {
-            finalText = tempFile.readText().trim()
-        }
-
-        if (finalText.isNotEmpty()) {
-            if (!finalText.endsWith(".")) {
-                finalText += "."
-            }
-            try {
-                val baseForKeyword = firstChunk.ifEmpty { finalText }
-                val cleanChars = baseForKeyword.filter { it.isLetterOrDigit() }
-                val keyword = cleanChars.take(10).ifEmpty { "메모" }
-                val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
-                val fileName = "stt${dateStr}_${keyword}.txt"
-                val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
-                if (!dir.exists()) dir.mkdirs()
-                File(dir, fileName).appendText(finalText + "\n")
-                if (tempFile.exists()) tempFile.delete()
-                Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "저장 오류: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            Toast.makeText(this, "인식된 내용이 없습니다.", Toast.LENGTH_SHORT).show()
-        }
-        restoreSystemBeepsDelayed()
-        finish()
     }
 }
