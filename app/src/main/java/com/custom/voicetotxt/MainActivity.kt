@@ -234,9 +234,10 @@ class MainActivity : Activity() {
             .getString("groq_model", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo").trim()
     }
 
-    private fun getGroqBaseUrl(): String {
-        return "https" + "://api." + "://groq.com"
-    }
+private fun getGroqBaseUrl(): String {
+    return "https://groq.com"
+}
+
 
     private fun isNetworkConnected(): Boolean {
         return try {
