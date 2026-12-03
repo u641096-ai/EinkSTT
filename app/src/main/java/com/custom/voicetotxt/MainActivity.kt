@@ -31,6 +31,7 @@ import java.util.Locale
 class MainActivity : Activity(), RecognitionListener {
     private var recognizer: SpeechRecognizer? = null
     private val buffer = StringBuilder()
+    private var firstChunk = ""
     private var currentPartial = ""
     private lateinit var statusView: TextView
     private lateinit var testView: TextView
@@ -39,7 +40,7 @@ class MainActivity : Activity(), RecognitionListener {
 
     private val handler = Handler(Looper.getMainLooper())
     private val restartRunnable = Runnable { startListeningNow() }
-    private val silenceTimeoutMs = 30 * 60 * 1000L
+    private val silenceTimeoutMs = 10 * 60 * 1000L
     private val autoSleepRunnable = Runnable { finishAndSave() }
 
     private lateinit var audioManager: AudioManager
@@ -259,32 +260,41 @@ class MainActivity : Activity(), RecognitionListener {
     override fun onBufferReceived(buffer: ByteArray?) {}
     override fun onEndOfSpeech() {}
 
+    private fun appendChunk(rawText: String) {
+        val clean = rawText.trim().trimEnd('.')
+        if (clean.isEmpty()) return
+        if (firstChunk.isEmpty()) {
+            firstChunk = clean
+        }
+        buffer.append(clean).append(". ")
+        saveTempBackup()
+        resetAutoSleepTimer()
+    }
+
+
+
+
+
+
+    
     override fun onError(error: Int) {
         if (isDone) return
         if (currentPartial.isNotEmpty()) {
-            val cleanPartial = currentPartial.trim().trimEnd('.')
-            if (cleanPartial.isNotEmpty()) {
-                buffer.append(cleanPartial).append(". ")
-                saveTempBackup()
-                resetAutoSleepTimer()
-            }
+            appendChunk(currentPartial)
             currentPartial = ""
             updateTestText()
         }
         if (error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
             statusView.text = "[ 녹음실패! ]"
-        } else if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-            statusView.text = "[ 오류! ]"
-        }
-        scheduleRestart(300)
+} else if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+statusView.text = "[ 오류! ]"
+}
+scheduleRestart(300)
 }
 override fun onResults(results: Bundle?) {
 val part = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
 if (!part.isNullOrEmpty()) {
-val cleanPart = part.trimEnd('.')
-buffer.append(cleanPart).append(". ")
-saveTempBackup()
-resetAutoSleepTimer()
+appendChunk(part)
 }
 currentPartial = ""
 updateTestText()
@@ -325,8 +335,12 @@ recognizer?.cancel()
 recognizer?.destroy()
 } catch (_: Exception) {}
 restoreSystemBeeps()
+if (currentPartial.isNotEmpty()) {
+appendChunk(currentPartial)
+currentPartial = ""
+}
 val tempFile = File(Environment.getExternalStorageDirectory(), "VoiceMemo/.autosave_temp.txt")
-var finalText = (buffer.toString() + currentPartial).trim()
+var finalText = buffer.toString().trim()
 if (finalText.isEmpty() && tempFile.exists()) {
 finalText = tempFile.readText().trim()
 }
@@ -335,8 +349,9 @@ if (!finalText.endsWith(".")) {
 finalText += "."
 }
 try {
-val cleanChars = finalText.replace(Regex("[\s\\/:*?"<>|.]"), "")
-val keyword = cleanChars.take(6).ifEmpty { "메모" }
+val baseForKeyword = firstChunk.ifEmpty { finalText }
+val cleanChars = baseForKeyword.filter { it.isLetterOrDigit() }
+val keyword = cleanChars.take(10).ifEmpty { "메모" }
 val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
 val fileName = "stt${dateStr}_${keyword}.txt"
 val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
