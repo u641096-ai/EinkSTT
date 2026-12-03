@@ -547,24 +547,32 @@ saveTextAndExit(edited.ifEmpty { receivedText })
 processAudio(autoClose = true)
 }
 }
-private fun saveTextAndExit(text: String) {
-    try {
-        val firstSentence = text.split(".", "!", "?", "\n").firstOrNull { it.trim().isNotEmpty() } ?: text
-        val cleanChars = firstSentence.filter { it.isLetterOrDigit() }
-        val keyword = cleanChars.take(10).ifEmpty { "메모" }
-        val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
-        val fileName = "stt${dateStr}${keyword}.txt"
-        
-        // 앱 전용 외부 저장소 경로 사용 (별도 권한 불필요, Android 10+ 호환)
-        val dir = File(getExternalFilesDir(null), "VoiceMemo")
-        if (!dir.exists()) dir.mkdirs()
-        
-        File(dir, fileName).appendText(text + "\n")
-        audioFile?.delete()
-        Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
-        finish()
-    } catch (e: Exception) { // 변수명 e 추가
-        e.printStackTrace() // 로그캣에서 에러 원인 확인용
-        statusView.text = "[ 기타오류! ]"
+
+    private fun saveTextAndExit(text: String) {
+        try {
+            val firstSentence = text.split(".", "!", "?", "\n").firstOrNull { it.trim().isNotEmpty() } ?: text
+            val cleanChars = firstSentence.filter { it.isLetterOrDigit() }
+            val keyword = cleanChars.take(10).ifEmpty { "메모" }
+            val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
+            val fileName = "stt${dateStr}_${keyword}.txt"
+            val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, fileName).appendText(text + "\n")
+            audioFile?.delete()
+            Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
+            finish()
+        } catch (_: Exception) {
+            statusView.text = "[ 기타오류! ]"
+        }
+    }
+
+    override fun onBackPressed() {
+        handleManualClose()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        wavRecorder?.stop()
+        super.onDestroy()
     }
 }
