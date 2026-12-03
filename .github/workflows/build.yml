@@ -15,7 +15,47 @@ jobs:
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
-          echo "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" | base64 -d | tar xz
+          base64 -d << 'EOF' | tar xz
+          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
+          EOF
           python3 -c '
           p = "app/src/main/java/com/custom/voicetotxt/MainActivity.kt"
           s = open(p).read()
