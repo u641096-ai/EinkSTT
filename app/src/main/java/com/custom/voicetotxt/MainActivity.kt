@@ -10,13 +10,17 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -33,6 +37,11 @@ class MainActivity : Activity(), RecognitionListener {
     private var isTestVisible = false
     private var isDone = false
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val restartRunnable = Runnable { startListeningNow() }
+    private val silenceTimeoutMs = 30 * 60 * 1000L
+    private val autoSleepRunnable = Runnable { finishAndSave() }
+
     private lateinit var audioManager: AudioManager
     private var origMusicVol = 0
     private var origNotifVol = 0
@@ -40,47 +49,51 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setBackgroundDrawableResource(android.R.color.white)
+
+        window.apply {
+            addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+            addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            statusBarColor = Color.WHITE
+            @Suppress("DEPRECATION")
+            decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            setBackgroundDrawableResource(android.R.color.white)
+        }
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         muteSystemBeeps()
 
-        val layout = LinearLayout(this).apply {
+        val rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.WHITE)
-            setPadding(40, 80, 40, 40)
+            setPadding(36, 36, 36, 36)
         }
 
         statusView = TextView(this).apply {
             text = "[ 준비중.. ]"
-            textSize = 26f
+            textSize = 24f
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 50)
+            setPadding(0, 10, 0, 30)
         }
 
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.WHITE)
+        val boxBorder = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            setStroke(2, Color.BLACK)
+            cornerRadius = 16f
         }
 
-        val testBtn = createEinkButton("STT확인").apply {
-            setOnClickListener {
-                isTestVisible = !isTestVisible
-                testView.visibility = if (isTestVisible) View.VISIBLE else View.GONE
-                updateTestText()
+        val scrollView = ScrollView(this).apply {
+            background = boxBorder
+            setPadding(28, 28, 28, 28)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            ).apply {
+                setMargins(0, 0, 0, 24)
             }
-        }
-
-        val spacer = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(24, 1)
-        }
-
-        val closeBtn = createEinkButton("저장/창닫기").apply {
-            setOnClickListener { finishAndSave() }
         }
 
         testView = TextView(this).apply {
@@ -90,38 +103,78 @@ class MainActivity : Activity(), RecognitionListener {
             setBackgroundColor(Color.WHITE)
             gravity = Gravity.START
             visibility = View.GONE
-            setPadding(20, 40, 20, 20)
+        }
+
+        scrollView.addView(testView)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val testBtn = createEinkButton("녹음 확인").apply {
+            setOnClickListener {
+                isTestVisible = !isTestVisible
+                testView.visibility = if (isTestVisible) View.VISIBLE else View.GONE
+                updateTestText()
+            }
+        }
+
+        val spacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(28, 1)
+        }
+
+        val closeBtn = createEinkButton("저장 닫기").apply {
+            setOnClickListener { finishAndSave() }
         }
 
         btnRow.addView(testBtn)
         btnRow.addView(spacer)
         btnRow.addView(closeBtn)
-        layout.addView(statusView)
-        layout.addView(btnRow)
-        layout.addView(testView)
-        setContentView(layout)
+
+        rootLayout.addView(statusView)
+        rootLayout.addView(scrollView)
+        rootLayout.addView(btnRow)
+        setContentView(rootLayout)
+
+        resetAutoSleepTimer()
 
         val perms = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.WRITE_EXTERNAL_STORAGE)
         if (perms.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             requestPermissions(perms, 100)
         } else {
-            startListeningLoop()
+            scheduleRestart(0)
         }
+    }
+
+    private fun resetAutoSleepTimer() {
+        if (isDone) return
+        handler.removeCallbacks(autoSleepRunnable)
+        handler.postDelayed(autoSleepRunnable, silenceTimeoutMs)
     }
 
     private fun createEinkButton(label: String): Button {
         val border = GradientDrawable().apply {
             setColor(Color.WHITE)
-            setStroke(3, Color.BLACK)
-            cornerRadius = 24f
+            setStroke(2, Color.BLACK)
+            cornerRadius = 12f
         }
         return Button(this).apply {
             text = label
-            textSize = 18f
+            textSize = 16f
             setTextColor(Color.BLACK)
             background = border
             stateListAnimator = null
-            setPadding(45, 25, 45, 25)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(36, 18, 36, 18)
         }
     }
 
@@ -146,13 +199,13 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun updateTestText() {
         if (!isTestVisible) return
-        val combined = (buffer.toString() + " " + currentPartial).trim()
+        val combined = (buffer.toString() + currentPartial).trim()
         testView.text = if (combined.isEmpty()) "(인식 대기중)" else combined
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            startListeningLoop()
+            scheduleRestart(0)
         } else {
             statusView.text = "[ 녹음실패! ]"
             restoreSystemBeeps()
@@ -160,17 +213,27 @@ class MainActivity : Activity(), RecognitionListener {
         }
     }
 
-    private fun startListeningLoop() {
+    private fun scheduleRestart(delayMs: Long) {
+        if (isDone) return
+        handler.removeCallbacks(restartRunnable)
+        handler.postDelayed(restartRunnable, delayMs)
+    }
+
+    private fun startListeningNow() {
         if (isDone) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             statusView.text = "[ 녹음실패! ]"
             return
         }
-        if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(this@MainActivity)
-            }
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        } catch (_: Exception) {}
+
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(this@MainActivity)
         }
+
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
@@ -179,7 +242,11 @@ class MainActivity : Activity(), RecognitionListener {
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 10000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
         }
-        recognizer?.startListening(intent)
+        try {
+            recognizer?.startListening(intent)
+        } catch (_: Exception) {
+            scheduleRestart(500)
+        }
     }
 
     override fun onReadyForSpeech(params: Bundle?) {
@@ -194,64 +261,95 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onError(error: Int) {
         if (isDone) return
-        if (error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-            statusView.text = "[ 녹음실패! ]"
-        } else if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-            statusView.text = "[ 오류! ]"
-        }
-        startListeningLoop()
-    }
-
-    override fun onResults(results: Bundle?) {
-        val part = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-        if (!part.isNullOrEmpty()) {
-            if (buffer.isNotEmpty()) buffer.append(" ")
-            buffer.append(part)
-        }
-        currentPartial = ""
-        updateTestText()
-        if (!isDone) startListeningLoop()
-    }
-
-    override fun onPartialResults(partialResults: Bundle?) {
-        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-        if (!partial.isNullOrEmpty()) {
-            currentPartial = partial
+        if (currentPartial.isNotEmpty()) {
+            val cleanPartial = currentPartial.trim().trimEnd('.')
+            if (cleanPartial.isNotEmpty()) {
+                buffer.append(cleanPartial).append(". ")
+                saveTempBackup()
+                resetAutoSleepTimer()
+            }
+            currentPartial = ""
             updateTestText()
         }
-    }
-
-    override fun onEvent(eventType: Int, params: Bundle?) {}
-
-    override fun onBackPressed() {
-        finishAndSave()
-    }
-
-    override fun onDestroy() {
-        restoreSystemBeeps()
-        super.onDestroy()
-    }
-
-    private fun finishAndSave() {
-        if (isDone) return
-        isDone = true
-        recognizer?.destroy()
-        restoreSystemBeeps()
-        val finalText = (buffer.toString() + " " + currentPartial).trim()
-        if (finalText.isNotEmpty()) {
-            try {
-                val cleanChars = finalText.replace(Regex("[\\s\\\\/:*?\"<>|.]"), "")
-                val keyword = cleanChars.take(6).ifEmpty { "메모" }
-                val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
-                val fileName = "stt${dateStr}_${keyword}.txt"
-                val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
-                if (!dir.exists()) dir.mkdirs()
-                File(dir, fileName).appendText(finalText + "\n")
-                Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "저장 오류: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
+        if (error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+            statusView.text = "[ 녹음실패! ]"
+        } else if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+            statusView.text = "[ 오류! ]"
         }
-        finish()
-    }
+        scheduleRestart(300)
+}
+override fun onResults(results: Bundle?) {
+val part = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+if (!part.isNullOrEmpty()) {
+val cleanPart = part.trimEnd('.')
+buffer.append(cleanPart).append(". ")
+saveTempBackup()
+resetAutoSleepTimer()
+}
+currentPartial = ""
+updateTestText()
+if (!isDone) scheduleRestart(200)
+}
+override fun onPartialResults(partialResults: Bundle?) {
+val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+if (!partial.isNullOrEmpty()) {
+currentPartial = partial
+resetAutoSleepTimer()
+updateTestText()
+}
+}
+override fun onEvent(eventType: Int, params: Bundle?) {}
+override fun onBackPressed() {
+finishAndSave()
+}
+override fun onDestroy() {
+handler.removeCallbacks(restartRunnable)
+handler.removeCallbacks(autoSleepRunnable)
+restoreSystemBeeps()
+super.onDestroy()
+}
+private fun saveTempBackup() {
+try {
+val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
+if (!dir.exists()) dir.mkdirs()
+File(dir, ".autosave_temp.txt").writeText(buffer.toString())
+} catch (_: Exception) {}
+}
+private fun finishAndSave() {
+if (isDone) return
+isDone = true
+handler.removeCallbacks(restartRunnable)
+handler.removeCallbacks(autoSleepRunnable)
+try {
+recognizer?.cancel()
+recognizer?.destroy()
+} catch (_: Exception) {}
+restoreSystemBeeps()
+val tempFile = File(Environment.getExternalStorageDirectory(), "VoiceMemo/.autosave_temp.txt")
+var finalText = (buffer.toString() + currentPartial).trim()
+if (finalText.isEmpty() && tempFile.exists()) {
+finalText = tempFile.readText().trim()
+}
+if (finalText.isNotEmpty()) {
+if (!finalText.endsWith(".")) {
+finalText += "."
+}
+try {
+val cleanChars = finalText.replace(Regex("[\s\\/:*?"<>|.]"), "")
+val keyword = cleanChars.take(6).ifEmpty { "메모" }
+val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
+val fileName = "stt${dateStr}_${keyword}.txt"
+val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
+if (!dir.exists()) dir.mkdirs()
+File(dir, fileName).appendText(finalText + "\n")
+if (tempFile.exists()) tempFile.delete()
+Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
+} catch (e: Exception) {
+Toast.makeText(this, "저장 오류: ${e.message}", Toast.LENGTH_SHORT).show()
+}
+} else {
+Toast.makeText(this, "인식된 내용이 없습니다.", Toast.LENGTH_SHORT).show()
+}
+finish()
+}
 }
