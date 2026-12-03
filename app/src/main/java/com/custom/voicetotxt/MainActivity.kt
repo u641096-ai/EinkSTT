@@ -1,4 +1,4 @@
-// ===== [ 1/3 파트: 패키지, 임포트, 메인 화면 구성 ] =====
+// ===== [ 1/4 파트: 패키지, 임포트, 메인 화면 구성 ] =====
 package com.custom.voicetotxt
 
 import android.Manifest
@@ -201,9 +201,7 @@ class MainActivity : Activity() {
 
 
 
-
-
-    // ===== [ 2/3 파트: 설정창, API·모델 테스트, 녹음 시작 ] =====
+    // ===== [ 2/4 파트: URL·키·모델 저장 함수 및 설정창 UI 전반부 ] =====
     private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val border = GradientDrawable().apply {
             setColor(Color.WHITE)
@@ -224,6 +222,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun getDefaultBaseUrl(): String {
+        return "https://groq.com"
+    }
+
+    private fun normalizeBaseUrl(rawUrl: String): String {
+        val trimmed = rawUrl.replace(Regex("\\s+"), "").ifEmpty { getDefaultBaseUrl() }
+        return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
+    }
+
+    private fun getSavedBaseUrl(): String {
+        val saved = getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getString("api_base_url", getDefaultBaseUrl()) ?: getDefaultBaseUrl()
+        return normalizeBaseUrl(saved)
+    }
+
     private fun getSavedApiKey(): String {
         return (getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
             .getString("groq_api_key", "") ?: "").replace(Regex("\\s+"), "")
@@ -233,11 +246,6 @@ class MainActivity : Activity() {
         return (getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
             .getString("groq_model", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo").trim()
     }
-
-private fun getGroqBaseUrl(): String {
-    return "https://groq.com"
-}
-
 
     private fun isNetworkConnected(): Boolean {
         return try {
@@ -269,8 +277,39 @@ private fun getGroqBaseUrl(): String {
             setPadding(36, 20, 36, 12)
         }
 
+        val urlLabel = TextView(this).apply {
+            text = "API 서버 주소 (Base URL)"
+            setTextColor(Color.BLACK)
+            textSize = 14f
+        }
+
+        val urlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val urlInput = EditText(this).apply {
+            hint = getDefaultBaseUrl()
+            setText(getSavedBaseUrl())
+            setTextColor(Color.BLACK)
+            textSize = 13f
+            isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val resetUrlBtn = createEinkButton("기본값", 12f, 16, 12).apply {
+            setOnClickListener {
+                urlInput.setText(getDefaultBaseUrl())
+                urlInput.setSelection(urlInput.text.length)
+            }
+        }
+
+        urlRow.addView(urlInput)
+        urlRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
+        urlRow.addView(resetUrlBtn)
+
         val keyLabel = TextView(this).apply {
-            text = "Groq API Key (1회 저장 시 영구 유지)"
+            text = "\nAPI Key (1회 저장 시 영구 유지)"
             setTextColor(Color.BLACK)
             textSize = 14f
         }
@@ -282,7 +321,7 @@ private fun getGroqBaseUrl(): String {
 
         var isKeyVisible = false
         val keyInput = EditText(this).apply {
-            hint = "gsk_..."
+            hint = "gsk_... 또는 sk-..."
             setText(getSavedApiKey())
             setTextColor(Color.BLACK)
             transformationMethod = PasswordTransformationMethod.getInstance()
@@ -302,6 +341,13 @@ private fun getGroqBaseUrl(): String {
         keyRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
         keyRow.addView(toggleKeyBtn)
 
+
+
+
+
+
+
+                // ===== [ 3/4 파트: 설정창 UI 후반부, 연결 테스트, 녹음 시작 ] =====
         val modelLabel = TextView(this).apply {
             text = "\n음성인식 모델 선택"
             setTextColor(Color.BLACK)
@@ -321,7 +367,7 @@ private fun getGroqBaseUrl(): String {
             id = View.generateViewId()
         }
         val rbCustom = RadioButton(this).apply {
-            text = "직접 입력"
+            text = "직접 입력 (예: whisper-1)"
             setTextColor(Color.BLACK)
             id = View.generateViewId()
         }
@@ -344,7 +390,7 @@ private fun getGroqBaseUrl(): String {
         }
 
         val testResultView = TextView(this).apply {
-            text = "▶ 테스트 버튼을 눌러 키와 모델을 확인하세요."
+            text = "▶ 테스트 버튼을 눌러 서버, 키, 모델을 확인하세요."
             setTextColor(Color.BLACK)
             textSize = 14f
             setPadding(0, 16, 0, 12)
@@ -352,6 +398,7 @@ private fun getGroqBaseUrl(): String {
 
         val verifyBtn = createEinkButton("연결 및 모델 테스트", 14f, 24, 14).apply {
             setOnClickListener {
+                val testUrl = normalizeBaseUrl(urlInput.text.toString())
                 val testKey = keyInput.text.toString().replace(Regex("\\s+"), "")
                 val testModel = when (radioGroup.checkedRadioButtonId) {
                     rbTurbo.id -> "whisper-large-v3-turbo"
@@ -366,14 +413,16 @@ private fun getGroqBaseUrl(): String {
                     testResultView.text = "▶ 결과: API Key를 먼저 입력하세요."
                     return@setOnClickListener
                 }
-                testResultView.text = "▶ 확인중... (" + testModel + ")"
+                testResultView.text = "▶ 확인중... ($testModel)"
                 Thread {
-                    val res = verifyGroqKeyAndModel(testKey, testModel)
+                    val res = verifyApiKeyAndModel(testUrl, testKey, testModel)
                     runOnUiThread { testResultView.text = res }
                 }.start()
             }
         }
 
+        container.addView(urlLabel)
+        container.addView(urlRow)
         container.addView(keyLabel)
         container.addView(keyRow)
         container.addView(modelLabel)
@@ -388,6 +437,7 @@ private fun getGroqBaseUrl(): String {
             .setTitle("API 및 모델 설정")
             .setView(scroll)
             .setPositiveButton("저장") { _, _ ->
+                val newUrl = normalizeBaseUrl(urlInput.text.toString())
                 val newKey = keyInput.text.toString().replace(Regex("\\s+"), "")
                 val newModel = when (radioGroup.checkedRadioButtonId) {
                     rbTurbo.id -> "whisper-large-v3-turbo"
@@ -395,6 +445,7 @@ private fun getGroqBaseUrl(): String {
                     else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
                 }
                 getSharedPreferences("stt_prefs", Context.MODE_PRIVATE).edit()
+                    .putString("api_base_url", newUrl)
                     .putString("groq_api_key", newKey)
                     .putString("groq_model", newModel)
                     .apply()
@@ -405,9 +456,9 @@ private fun getGroqBaseUrl(): String {
             .show()
     }
 
-    private fun verifyGroqKeyAndModel(apiKey: String, modelName: String): String {
+    private fun verifyApiKeyAndModel(baseUrl: String, apiKey: String, modelName: String): String {
         return try {
-            val url = URL(getGroqBaseUrl() + "models/" + modelName)
+            val url = URL(baseUrl + "models/" + modelName)
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10000
@@ -416,13 +467,13 @@ private fun getGroqBaseUrl(): String {
             }
             val code = conn.responseCode
             when (code) {
-                200 -> "▶ 사용 가능! (" + modelName + " 정상)"
+                200 -> "▶ 사용 가능! ($modelName 정상)"
                 401 -> "▶ 실패: API 키가 유효하지 않음 (401)"
-                404 -> "▶ 실패: 존재하지 않는 모델명 (404)"
-                else -> "▶ 실패: 서버 응답 오류 (HTTP " + code + ")"
+                404 -> "▶ 실패: 경로 또는 모델명을 찾을 수 없음 (404)"
+                else -> "▶ 실패: 서버 응답 오류 (HTTP $code)"
             }
         } catch (e: Exception) {
-            "▶ 실패: 네트워크 오류 (" + e.message + ")"
+            "▶ 실패: 네트워크 오류 (${e.message})"
         }
     }
 
@@ -455,7 +506,9 @@ private fun getGroqBaseUrl(): String {
 
 
 
-    // ===== [ 3/3 파트: WAV 전송, 텍스트 저장 및 앱 종료 ] =====
+
+
+        // ===== [ 4/4 파트: WAV 전송, 텍스트 저장 및 앱 종료 ] =====
     private fun processAudio(autoClose: Boolean) {
         if (isProcessing) return
         if (!isNetworkConnected()) {
@@ -487,11 +540,12 @@ private fun getGroqBaseUrl(): String {
 
         isProcessing = true
         statusView.text = "[ 전송중.. ]"
+        val baseUrl = getSavedBaseUrl()
         val modelName = getSavedModel()
 
         Thread {
             try {
-                val text = uploadToGroqWhisper(file, apiKey, modelName)
+                val text = uploadToWhisperApi(baseUrl, file, apiKey, modelName)
                 runOnUiThread {
                     isProcessing = false
                     if (text.isNotEmpty()) {
@@ -510,15 +564,15 @@ private fun getGroqBaseUrl(): String {
             } catch (e: Exception) {
                 runOnUiThread {
                     isProcessing = false
-                    statusView.text = if (!isNetworkConnected()) "[ 연결확인! ]" else "[ 전송실패! (" + e.message + ") ]"
+                    statusView.text = if (!isNetworkConnected()) "[ 연결확인! ]" else "[ 전송실패! (${e.message}) ]"
                 }
             }
         }.start()
     }
 
-    private fun uploadToGroqWhisper(file: File, apiKey: String, modelName: String): String {
+    private fun uploadToWhisperApi(baseUrl: String, file: File, apiKey: String, modelName: String): String {
         val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
-        val url = URL(getGroqBaseUrl() + "audio/transcriptions")
+        val url = URL(baseUrl + "audio/transcriptions")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -601,3 +655,6 @@ private fun getGroqBaseUrl(): String {
         super.onDestroy()
     }
 }
+
+
+    
