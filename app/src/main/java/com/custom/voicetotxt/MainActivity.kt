@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -210,6 +211,8 @@ class MainActivity : Activity() {
 
 
 
+
+
         private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val border = GradientDrawable().apply {
             setColor(Color.WHITE)
@@ -231,13 +234,13 @@ class MainActivity : Activity() {
     }
 
     private fun getSavedApiKey(): String {
-        return getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
-            .getString("groq_api_key", "") ?: ""
+        return (getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getString("groq_api_key", "") ?: "").replace(Regex("\\s+"), "")
     }
 
     private fun getSavedModel(): String {
-        return getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
-            .getString("groq_model", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo"
+        return (getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getString("groq_model", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo").trim()
     }
 
     private fun isNetworkConnected(): Boolean {
@@ -267,7 +270,7 @@ class MainActivity : Activity() {
     private fun showSettingsDialog() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 24, 40, 12)
+            setPadding(36, 20, 36, 12)
         }
 
         val keyLabel = TextView(this).apply {
@@ -275,11 +278,33 @@ class MainActivity : Activity() {
             setTextColor(Color.BLACK)
             textSize = 14f
         }
+
+        val keyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        var isKeyVisible = false
         val keyInput = EditText(this).apply {
             hint = "gsk_..."
             setText(getSavedApiKey())
             setTextColor(Color.BLACK)
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+
+        val toggleKeyBtn = createEinkButton("보기", 13f, 18, 12).apply {
+            setOnClickListener {
+                isKeyVisible = !isKeyVisible
+                keyInput.transformationMethod = if (isKeyVisible) null else PasswordTransformationMethod.getInstance()
+                text = if (isKeyVisible) "숨기기" else "보기"
+                keyInput.setSelection(keyInput.text.length)
+            }
+        }
+
+        keyRow.addView(keyInput)
+        keyRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
+        keyRow.addView(toggleKeyBtn)
 
         val modelLabel = TextView(this).apply {
             text = "\n음성인식 모델 선택"
@@ -322,17 +347,52 @@ class MainActivity : Activity() {
             }
         }
 
+        val testResultView = TextView(this).apply {
+            text = "▶ 테스트 버튼을 눌러 키와 모델을 확인하세요."
+            setTextColor(Color.BLACK)
+            textSize = 14f
+            setPadding(0, 16, 0, 12)
+        }
+
+        val verifyBtn = createEinkButton("연결 및 모델 테스트", 14f, 24, 14).apply {
+            setOnClickListener {
+                val testKey = keyInput.text.toString().replace(Regex("\\s+"), "")
+                val testModel = when (radioGroup.checkedRadioButtonId) {
+                    rbTurbo.id -> "whisper-large-v3-turbo"
+                    rbLarge.id -> "whisper-large-v3"
+                    else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
+                }
+                if (!isNetworkConnected()) {
+                    testResultView.text = "▶ 결과: 인터넷 연결이 끊겨 있습니다."
+                    return@setOnClickListener
+                }
+                if (testKey.isEmpty()) {
+                    testResultView.text = "▶ 결과: API Key를 먼저 입력하세요."
+                    return@setOnClickListener
+                }
+                testResultView.text = "▶ 확인중... ($testModel)"
+                Thread {
+                    val res = verifyGroqKeyAndModel(testKey, testModel)
+                    runOnUiThread { testResultView.text = res }
+                }.start()
+            }
+        }
+
         container.addView(keyLabel)
-        container.addView(keyInput)
+        container.addView(keyRow)
         container.addView(modelLabel)
         container.addView(radioGroup)
         container.addView(customModelInput)
+        container.addView(testResultView)
+        container.addView(verifyBtn)
+
+        val scroll = ScrollView(this).apply { addView(container) }
 
         AlertDialog.Builder(this)
             .setTitle("API 및 모델 설정")
-            .setView(container)
+            .setView(scroll)
             .setPositiveButton("저장") { _, _ ->
-                val newKey = keyInput.text.toString().trim()
+                val newKey = keyInput.text.toString().replace(Regex("\\s+"), "")
                 val newModel = when (radioGroup.checkedRadioButtonId) {
                     rbTurbo.id -> "whisper-large-v3-turbo"
                     rbLarge.id -> "whisper-large-v3"
@@ -347,6 +407,27 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("취소", null)
             .show()
+    }
+
+    private fun verifyGroqKeyAndModel(apiKey: String, modelName: String): String {
+        return try {
+            val url = URL("https://groq.com")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 10000
+                setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+            val code = conn.responseCode
+            when (code) {
+                200 -> "▶ 사용 가능! ($modelName 정상)"
+                401 -> "▶ 실패: API 키가 유효하지 않음 (401)"
+                404 -> "▶ 실패: 존재하지 않는 모델명 (404)"
+                else -> "▶ 실패: 서버 응답 오류 (HTTP $code)"
+            }
+        } catch (e: Exception) {
+            "▶ 실패: 네트워크 오류 (${e.message})"
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -405,6 +486,7 @@ class MainActivity : Activity() {
 
 
 
+
         private fun processAudio(autoClose: Boolean) {
         if (isProcessing) return
         if (!isNetworkConnected()) {
@@ -452,13 +534,17 @@ class MainActivity : Activity() {
                             resultEdit.visibility = View.VISIBLE
                         }
                     } else {
-                        statusView.text = "[ 전송실패! ]"
+                        statusView.text = "[ 전송실패! (빈응답) ]"
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 runOnUiThread {
                     isProcessing = false
-                    statusView.text = if (!isNetworkConnected()) "[ 연결확인! ]" else "[ 전송실패! ]"
+                    if (!isNetworkConnected()) {
+                        statusView.text = "[ 연결확인! ]"
+                    } else {
+                        statusView.text = "[ 전송실패! (${e.message}) ]"
+                    }
                 }
             }
         }.start()
