@@ -1,3 +1,4 @@
+// ===== [ 1/3 파트: 패키지, 임포트, 변수, 메인 UI 구성 ] =====
 package com.custom.voicetotxt
 
 import android.Manifest
@@ -7,6 +8,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -33,6 +36,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStreamReader
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -40,7 +44,8 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : Activity() {
-    private var recorder: MediaRecorder? = null
+    private var audioRecord: AudioRecord? = null
+    private var recordThread: Thread? = null
     private var audioFile: File? = null
     private var isRecording = false
     private var isProcessing = false
@@ -210,10 +215,8 @@ class MainActivity : Activity() {
 
 
 
-
-
-
-        private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
+// ===== [ 2/3 파트: 설정창, API·모델 테스트, WAV 녹음 엔진 제어 ] =====
+    private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val border = GradientDrawable().apply {
             setColor(Color.WHITE)
             setStroke(2, Color.BLACK)
@@ -442,44 +445,98 @@ class MainActivity : Activity() {
     private fun startRecording() {
         if (isRecording) return
         try {
-            audioFile = File(cacheDir, "voice_record.m4a")
+            val sampleRate = 16000
+            val channelConfig = AudioFormat.CHANNEL_IN_MONO
+            val audioFormat = AudioFormat.ENCODING_PCM_16BIT
+            val minBufSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+
+            audioFile = File(cacheDir, "voice_record.wav")
             if (audioFile?.exists() == true) audioFile?.delete()
 
-            @Suppress("DEPRECATION")
-            recorder = MediaRecorder().apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(16000)
-                setAudioEncodingBitRate(32000)
-                setOutputFile(audioFile?.absolutePath)
-                prepare()
-                start()
+            audioRecord = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                channelConfig,
+                audioFormat,
+                minBufSize * 2
+            )
+
+            if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+                statusView.text = "[ 기타오류! ]"
+                return
             }
+
+            audioRecord?.startRecording()
             isRecording = true
             statusView.text = "[ 녹음중.. ]"
             handler.removeCallbacks(autoTimeoutRunnable)
             handler.postDelayed(autoTimeoutRunnable, maxRecordMs)
+
+            recordThread = Thread {
+                writeWavFile(audioFile!!, minBufSize * 2, sampleRate)
+            }.apply { start() }
         } catch (_: Exception) {
             isRecording = false
             statusView.text = "[ 기타오류! ]"
         }
     }
 
-    private fun stopRecordingOnly() {
-        handler.removeCallbacks(autoTimeoutRunnable)
-        if (!isRecording) return
-        try {
-            recorder?.stop()
-        } catch (_: Exception) {
-        } finally {
-            try {
-                recorder?.release()
-            } catch (_: Exception) {}
-            recorder = null
-            isRecording = false
-        }
-    }
+    private fun writeWavFile(outFile: File, bufferSize: Int, sampleRate: Int) {
+        val data = ByteArray(bufferSize)
+
+
+
+
+        var totalAudioLen = 0L
+try {
+RandomAccessFile(outFile, "rw").use { raf ->
+raf.write(ByteArray(44))
+while (isRecording) {
+val read = audioRecord?.read(data, 0, data.size) ?: -1
+if (read > 0) {
+raf.write(data, 0, read)
+totalAudioLen += read
+}
+}
+val totalDataLen = totalAudioLen + 36
+val byteRate = (sampleRate * 2).toLong()
+val header = ByteArray(44)
+header[0] = 'R'.code.toByte(); header[1] = 'I'.code.toByte(); header[2] = 'F'.code.toByte(); header[3] = 'F'.code.toByte()
+header[4] = (totalDataLen and 0xff).toByte(); header[5] = ((totalDataLen shr 8) and 0xff).toByte()
+header[6] = ((totalDataLen shr 16) and 0xff).toByte(); header[7] = ((totalDataLen shr 24) and 0xff).toByte()
+header[8] = 'W'.code.toByte(); header[9] = 'A'.code.toByte(); header[10] = 'V'.code.toByte(); header[11] = 'E'.code.toByte()
+header[12] = 'f'.code.toByte(); header[13] = 'm'.code.toByte(); header[14] = 't'.code.toByte(); header[15] = ' '.code.toByte()
+header[16] = 16; header[17] = 0; header[18] = 0; header[19] = 0
+header[20] = 1; header[21] = 0
+header[22] = 1; header[23] = 0
+header[24] = (sampleRate and 0xff).toByte(); header[25] = ((sampleRate shr 8) and 0xff).toByte()
+header[26] = ((sampleRate shr 16) and 0xff).toByte(); header[27] = ((sampleRate shr 24) and 0xff).toByte()
+header[28] = (byteRate and 0xff).toByte(); header[29] = ((byteRate shr 8) and 0xff).toByte()
+header[30] = ((byteRate shr 16) and 0xff).toByte(); header[31] = ((byteRate shr 24) and 0xff).toByte()
+header[32] = 2; header[33] = 0
+header[34] = 16; header[35] = 0
+header[36] = 'd'.code.toByte(); header[37] = 'a'.code.toByte(); header[38] = 't'.code.toByte(); header[39] = 'a'.code.toByte()
+header[40] = (totalAudioLen and 0xff).toByte(); header[41] = ((totalAudioLen shr 8) and 0xff).toByte()
+header[42] = ((totalAudioLen shr 16) and 0xff).toByte(); header[43] = ((totalAudioLen shr 24) and 0xff).toByte()
+raf.seek(0)
+raf.write(header)
+}
+} catch (_: Exception) {}
+}
+private fun stopRecordingOnly() {
+handler.removeCallbacks(autoTimeoutRunnable)
+if (!isRecording) return
+isRecording = false
+try {
+recordThread?.join(1000)
+} catch (: Exception) {}
+try {
+audioRecord?.stop()
+audioRecord?.release()
+} catch (: Exception) {}
+audioRecord = null
+recordThread = null
+}
 
 
 
@@ -487,7 +544,10 @@ class MainActivity : Activity() {
 
 
 
-        private fun processAudio(autoClose: Boolean) {
+
+
+// ===== [ 3/3 파트: WAV 서버 전송, 결과 표시, 저장 및 종료 ] =====
+    private fun processAudio(autoClose: Boolean) {
         if (isProcessing) return
         if (!isNetworkConnected()) {
             statusView.text = "[ 연결확인! ]"
@@ -552,7 +612,7 @@ class MainActivity : Activity() {
 
     private fun uploadToGroqWhisper(file: File, apiKey: String, modelName: String): String {
         val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
-        val url = URL("https://groq.com")
+        val url = URL("https://api.groq.com/openai/v1/audio/transcriptions")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -574,8 +634,8 @@ class MainActivity : Activity() {
             out.writeBytes("ko\r\n")
 
             out.writeBytes("--$boundary\r\n")
-            out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"voice.m4a\"\r\n")
-            out.writeBytes("Content-Type: audio/mp4\r\n\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n")
+            out.writeBytes("Content-Type: audio/wav\r\n\r\n")
 
             FileInputStream(file).use { fis ->
                 val buf = ByteArray(4096)
@@ -635,3 +695,4 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 }
+    
