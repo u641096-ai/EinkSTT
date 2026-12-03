@@ -44,7 +44,6 @@ class MainActivity : Activity() {
     private var audioFile: File? = null
     private var isProcessing = false
     private var receivedText = ""
-    private var extractedKeyword = ""
 
     private lateinit var statusView: TextView
     private lateinit var modelView: TextView
@@ -81,7 +80,7 @@ class MainActivity : Activity() {
         val rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
-            setPadding(36, 32, 36, 32)
+            setPadding(32, 28, 32, 28)
         }
 
         val topBar = FrameLayout(this).apply {
@@ -107,7 +106,7 @@ class MainActivity : Activity() {
             }
         }
 
-        val settingBtn = createEinkButton("설정", 13f, 20, 10).apply {
+        val settingBtn = createEinkButton("설정", 13f, 18, 9).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -125,7 +124,7 @@ class MainActivity : Activity() {
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 20)
+            setPadding(0, 0, 0, 18)
         }
 
         val boxBorder = GradientDrawable().apply {
@@ -136,17 +135,17 @@ class MainActivity : Activity() {
 
         val scrollView = ScrollView(this).apply {
             background = boxBorder
-            setPadding(26, 26, 26, 26)
+            setPadding(24, 24, 24, 24)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
-            ).apply { setMargins(0, 0, 0, 24) }
+            ).apply { setMargins(0, 0, 0, 20) }
         }
 
         resultEdit = EditText(this).apply {
             setText("")
-            textSize = 18f
+            textSize = getSavedFontSize()
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
             gravity = Gravity.START or Gravity.TOP
@@ -165,21 +164,26 @@ class MainActivity : Activity() {
             )
         }
 
-        val autoSaveBtn = createEinkButton("자동/저장", 15f, 26, 18).apply {
+        val autoSaveBtn = createEinkButton("자동/저장", 13.5f, 12, 7).apply {
             setOnClickListener { processAudio(autoClose = true) }
         }
-        val manualCheckBtn = createEinkButton("수동/확인", 15f, 26, 18).apply {
+        val manualCheckBtn = createEinkButton("수동/확인", 13.5f, 12, 7).apply {
             setOnClickListener { processAudio(autoClose = false) }
         }
-        val manualCloseBtn = createEinkButton("수동/닫기", 15f, 26, 18).apply {
+        val manualCloseBtn = createEinkButton("수동/닫기", 13.5f, 12, 7).apply {
             setOnClickListener { handleManualClose() }
+        }
+        val resetBtn = createEinkButton("초기화", 13.5f, 12, 7).apply {
+            setOnClickListener { resetAppToInitial() }
         }
 
         btnRow.addView(autoSaveBtn)
-        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(16, 1) })
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
         btnRow.addView(manualCheckBtn)
-        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(16, 1) })
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
         btnRow.addView(manualCloseBtn)
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
+        btnRow.addView(resetBtn)
 
         rootLayout.addView(topBar)
         rootLayout.addView(modelView)
@@ -199,8 +203,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         modelView.text = "Model: " + getSavedModel()
+        resultEdit.textSize = getSavedFontSize()
     }
-
 
 
 
@@ -210,7 +214,7 @@ class MainActivity : Activity() {
         val border = GradientDrawable().apply {
             setColor(Color.WHITE)
             setStroke(2, Color.BLACK)
-            cornerRadius = 12f
+            cornerRadius = 10f
         }
         return Button(this).apply {
             text = label
@@ -258,9 +262,9 @@ class MainActivity : Activity() {
             .getString("groq_model", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo").trim()
     }
 
-    private fun getSavedPauseSec(): Float {
+    private fun getSavedFontSize(): Float {
         return getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
-            .getFloat("keyword_pause_sec", 2.5f)
+            .getFloat("body_font_size", 18f)
     }
 
     private fun isNetworkConnected(): Boolean {
@@ -290,7 +294,7 @@ class MainActivity : Activity() {
     private fun showSettingsDialog() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 20, 36, 12)
+            setPadding(36, 20, 36, 20)
         }
 
         val urlLabel = TextView(this).apply {
@@ -313,7 +317,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val resetUrlBtn = createEinkButton("기본값", 12f, 16, 12).apply {
+        val resetUrlBtn = createEinkButton("기본값", 12f, 16, 10).apply {
             setOnClickListener {
                 urlInput.setText(getDefaultBaseUrl())
                 urlInput.setSelection(urlInput.text.length)
@@ -344,7 +348,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val toggleKeyBtn = createEinkButton("보기", 13f, 18, 12).apply {
+        val toggleKeyBtn = createEinkButton("보기", 13f, 18, 10).apply {
             setOnClickListener {
                 isKeyVisible = !isKeyVisible
                 keyInput.transformationMethod = if (isKeyVisible) null else PasswordTransformationMethod.getInstance()
@@ -361,7 +365,7 @@ class MainActivity : Activity() {
 
 
 
-                // ===== [ 3/4 파트: 모델 선택, 침묵 텀 설정, E-ink 팝업 및 녹음 시작 ] =====
+                // ===== [ 3/4 파트: 모델 선택, 본문 글자 크기, 검은 테두리 취소/저장 버튼 ] =====
         val modelLabel = TextView(this).apply {
             text = "\n음성인식 모델 선택"
             setTextColor(Color.BLACK)
@@ -403,49 +407,49 @@ class MainActivity : Activity() {
             }
         }
 
-        val pauseLabel = TextView(this).apply {
-            text = "\n침묵 텀 감지 (첫 텀 앞=파일명 / 텀마다 마침표+두칸)"
+        val fontLabel = TextView(this).apply {
+            text = "\n본문 글자 크기"
             setTextColor(Color.BLACK)
             textSize = 14f
         }
 
-        val pauseGroup = RadioGroup(this).apply {
+        val fontGroup = RadioGroup(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        val rbPauseOff = RadioButton(this).apply {
-            text = "끄기 "
+        val rbFont15 = RadioButton(this).apply {
+            text = "작게 "
             setTextColor(Color.BLACK)
             textSize = 13f
             id = View.generateViewId()
         }
-        val rbPause20 = RadioButton(this).apply {
-            text = "2초 "
+        val rbFont18 = RadioButton(this).apply {
+            text = "보통 "
             setTextColor(Color.BLACK)
             textSize = 13f
             id = View.generateViewId()
         }
-        val rbPause25 = RadioButton(this).apply {
-            text = "2.5초 "
+        val rbFont22 = RadioButton(this).apply {
+            text = "크게 "
             setTextColor(Color.BLACK)
             textSize = 13f
             id = View.generateViewId()
         }
-        val rbPause30 = RadioButton(this).apply {
-            text = "3초"
+        val rbFont26 = RadioButton(this).apply {
+            text = "아주크게"
             setTextColor(Color.BLACK)
             textSize = 13f
             id = View.generateViewId()
         }
-        pauseGroup.addView(rbPauseOff)
-        pauseGroup.addView(rbPause20)
-        pauseGroup.addView(rbPause25)
-        pauseGroup.addView(rbPause30)
+        fontGroup.addView(rbFont15)
+        fontGroup.addView(rbFont18)
+        fontGroup.addView(rbFont22)
+        fontGroup.addView(rbFont26)
 
-        when (getSavedPauseSec()) {
-            0f -> pauseGroup.check(rbPauseOff.id)
-            2.0f -> pauseGroup.check(rbPause20.id)
-            3.0f -> pauseGroup.check(rbPause30.id)
-            else -> pauseGroup.check(rbPause25.id)
+        when (getSavedFontSize()) {
+            15f -> fontGroup.check(rbFont15.id)
+            22f -> fontGroup.check(rbFont22.id)
+            26f -> fontGroup.check(rbFont26.id)
+            else -> fontGroup.check(rbFont18.id)
         }
 
         val testResultView = TextView(this).apply {
@@ -455,7 +459,7 @@ class MainActivity : Activity() {
             setPadding(0, 16, 0, 12)
         }
 
-        val verifyBtn = createEinkButton("연결 및 모델 테스트", 14f, 24, 14).apply {
+        val verifyBtn = createEinkButton("연결 및 모델 테스트", 14f, 22, 12).apply {
             setOnClickListener {
                 val testUrl = normalizeBaseUrl(urlInput.text.toString())
                 val testKey = keyInput.text.toString().replace(Regex("\\s+"), "")
@@ -480,24 +484,22 @@ class MainActivity : Activity() {
             }
         }
 
-        container.addView(urlLabel)
-        container.addView(urlRow)
-        container.addView(keyLabel)
-        container.addView(keyRow)
-        container.addView(modelLabel)
-        container.addView(radioGroup)
-        container.addView(customModelInput)
-        container.addView(pauseLabel)
-        container.addView(pauseGroup)
-        container.addView(testResultView)
-        container.addView(verifyBtn)
-
-        val scroll = ScrollView(this).apply { addView(container) }
-
         val dialog = AlertDialog.Builder(this)
             .setTitle("API 및 모델 설정")
-            .setView(scroll)
-            .setPositiveButton("저장") { _, _ ->
+            .create()
+
+        val dialogActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, 24, 0, 4)
+        }
+
+        val cancelDialogBtn = createEinkButton("취소", 14f, 24, 10).apply {
+            setOnClickListener { dialog.dismiss() }
+        }
+
+        val saveDialogBtn = createEinkButton("저장", 14f, 24, 10).apply {
+            setOnClickListener {
                 val newUrl = normalizeBaseUrl(urlInput.text.toString())
                 val newKey = keyInput.text.toString().replace(Regex("\\s+"), "")
                 val newModel = when (radioGroup.checkedRadioButtonId) {
@@ -505,31 +507,53 @@ class MainActivity : Activity() {
                     rbLarge.id -> "whisper-large-v3"
                     else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
                 }
-                val newPause = when (pauseGroup.checkedRadioButtonId) {
-                    rbPauseOff.id -> 0f
-                    rbPause20.id -> 2.0f
-                    rbPause30.id -> 3.0f
-                    else -> 2.5f
+                val newFontSize = when (fontGroup.checkedRadioButtonId) {
+                    rbFont15.id -> 15f
+                    rbFont22.id -> 22f
+                    rbFont26.id -> 26f
+                    else -> 18f
                 }
                 getSharedPreferences("stt_prefs", Context.MODE_PRIVATE).edit()
                     .putString("api_base_url", newUrl)
                     .putString("groq_api_key", newKey)
                     .putString("groq_model", newModel)
-                    .putFloat("keyword_pause_sec", newPause)
+                    .putFloat("body_font_size", newFontSize)
                     .apply()
+
                 modelView.text = "Model: " + newModel
+                resultEdit.textSize = newFontSize
+                dialog.dismiss()
                 checkReadyAndStart()
             }
-            .setNegativeButton("취소", null)
-            .create()
+        }
+
+        dialogActionRow.addView(cancelDialogBtn)
+        dialogActionRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(16, 1) })
+        dialogActionRow.addView(saveDialogBtn)
+
+        container.addView(urlLabel)
+        container.addView(urlRow)
+        container.addView(keyLabel)
+        container.addView(keyRow)
+        container.addView(modelLabel)
+        container.addView(radioGroup)
+        container.addView(customModelInput)
+        container.addView(fontLabel)
+        container.addView(fontGroup)
+        container.addView(testResultView)
+        container.addView(verifyBtn)
+        container.addView(dialogActionRow)
+
+        val scroll = ScrollView(this).apply { addView(container) }
+        dialog.setView(scroll)
 
         dialog.window?.apply {
             clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0f)
             val einkDialogBg = GradientDrawable().apply {
                 setColor(Color.WHITE)
-                setStroke(4, Color.BLACK)
-                cornerRadius = 16f
+                setStroke(2, Color.BLACK)
+                cornerRadius = 14f
             }
             setBackgroundDrawable(einkDialogBg)
         }
@@ -585,7 +609,40 @@ class MainActivity : Activity() {
 
 
 
-        // ===== [ 4/4 파트: WAV 전송(침묵 텀 분석), 키워드 추출 및 중복방지 저장 ] =====
+
+
+
+
+        // ===== [ 4/4 파트: WAV 전송, 초기화, 앞 두 단어 자동 제목 저장 및 종료 ] =====
+    private fun resetAppToInitial() {
+        if (isProcessing) {
+            Toast.makeText(this, "전송 중에는 초기화할 수 없습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        handler.removeCallbacks(autoTimeoutRunnable)
+        handler.removeCallbacks(netWatchRunnable)
+
+        if (wavRecorder?.isRecording == true) {
+            wavRecorder?.stop()
+        }
+        wavRecorder = null
+        audioFile?.delete()
+        audioFile = null
+
+        receivedText = ""
+        resultEdit.setText("")
+        resultEdit.visibility = View.GONE
+        statusView.text = "[ 연결확인! ]"
+        modelView.text = "Model: " + getSavedModel()
+        resultEdit.textSize = getSavedFontSize()
+
+        checkReadyAndStart()
+        if (wavRecorder?.isRecording != true) {
+            handler.postDelayed(netWatchRunnable, 1500)
+        }
+        Toast.makeText(this, "초기화됨", Toast.LENGTH_SHORT).show()
+    }
+
     private fun processAudio(autoClose: Boolean) {
         if (isProcessing) return
         if (!isNetworkConnected()) {
@@ -619,21 +676,20 @@ class MainActivity : Activity() {
         statusView.text = "[ 전송중.. ]"
         val baseUrl = getSavedBaseUrl()
         val modelName = getSavedModel()
-        val pauseSec = getSavedPauseSec()
 
         Thread {
             try {
-                val (text, keyword) = uploadToWhisperApi(baseUrl, file, apiKey, modelName, pauseSec)
+                val rawText = uploadToWhisperApi(baseUrl, file, apiKey, modelName)
+                val formattedText = formatSentencesWithDoubleSpace(rawText)
                 runOnUiThread {
                     isProcessing = false
-                    if (text.isNotEmpty()) {
-                        receivedText = text
-                        extractedKeyword = keyword
+                    if (formattedText.isNotEmpty()) {
+                        receivedText = formattedText
                         statusView.text = "[ 수신 완료! ]"
                         if (autoClose) {
-                            saveTextAndExit(text)
+                            saveTextAndExit(formattedText)
                         } else {
-                            resultEdit.setText(text)
+                            resultEdit.setText(formattedText)
                             resultEdit.visibility = View.VISIBLE
                         }
                     } else {
@@ -649,13 +705,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun uploadToWhisperApi(
-        baseUrl: String,
-        file: File,
-        apiKey: String,
-        modelName: String,
-        pauseSec: Float
-    ): Pair<String, String> {
+    private fun uploadToWhisperApi(baseUrl: String, file: File, apiKey: String, modelName: String): String {
         val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
         val url = URL(baseUrl + "audio/transcriptions")
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -679,8 +729,8 @@ class MainActivity : Activity() {
             out.writeBytes("ko\r\n")
 
             out.writeBytes("--" + boundary + "\r\n")
-            out.writeBytes("Content-Disposition: form-data; name=\"response_format\"\r\n\r\n")
-            out.writeBytes("verbose_json\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"prompt\"\r\n\r\n")
+            out.write("안녕하세요. 오늘 할 일을 말씀드리겠습니다. 문장이 끝날 때마다 마침표를 찍어주세요.\r\n".toByteArray(Charsets.UTF_8))
 
             out.writeBytes("--" + boundary + "\r\n")
             out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n")
@@ -703,58 +753,12 @@ class MainActivity : Activity() {
         if (code !in 200..299) {
             throw RuntimeException("HTTP " + code)
         }
+        return JSONObject(response).optString("text", "").trim()
+    }
 
-        val json = JSONObject(response)
-        val rawFullText = json.optString("text", "").trim()
-        var formattedFullText = rawFullText
-        var keywordText = ""
-
-        if (pauseSec > 0f && json.has("segments")) {
-            val segments = json.optJSONArray("segments")
-            if (segments != null && segments.length() > 0) {
-                val fullSb = StringBuilder()
-                val keySb = StringBuilder()
-                var prevEnd = -1.0
-                var firstPauseReached = false
-
-                for (i in 0 until segments.length()) {
-                    val seg = segments.optJSONObject(i) ?: continue
-                    val start = seg.optDouble("start", 0.0)
-                    val end = seg.optDouble("end", 0.0)
-                    val segText = seg.optString("text", "").trim()
-                    if (segText.isEmpty()) continue
-
-                    if (prevEnd >= 0.0) {
-                        val gap = start - prevEnd
-                        if (gap >= pauseSec) {
-                            firstPauseReached = true
-                            val curStr = fullSb.toString()
-                            if (curStr.endsWith(".") || curStr.endsWith("!") || curStr.endsWith("?")) {
-                                fullSb.append("  ")
-                            } else {
-                                fullSb.append(".  ")
-                            }
-                        } else {
-                            fullSb.append(" ")
-                        }
-                    }
-
-                    fullSb.append(segText)
-                    if (!firstPauseReached) {
-                        keySb.append(segText)
-                    }
-                    prevEnd = end
-                }
-
-                val builtText = fullSb.toString().trim()
-                if (builtText.isNotEmpty()) {
-                    formattedFullText = builtText
-                }
-                keywordText = keySb.toString().trim()
-            }
-        }
-
-        return Pair(formattedFullText, keywordText)
+    private fun formatSentencesWithDoubleSpace(raw: String): String {
+        if (raw.isEmpty()) return ""
+        return raw.replace(Regex("([.!?])\\s+"), "$1  ").trim()
     }
 
     private fun handleManualClose() {
@@ -769,13 +773,13 @@ class MainActivity : Activity() {
 
     private fun saveTextAndExit(text: String) {
         try {
-            val sourceForKeyword = if (extractedKeyword.isNotEmpty()) {
-                extractedKeyword
-            } else {
-                text.split(".", "!", "?", "\n").firstOrNull { it.trim().isNotEmpty() } ?: text
-            }
-            val cleanChars = sourceForKeyword.filter { it.isLetterOrDigit() }
+            val firstTwoWords = text.trim()
+                .split(Regex("\\s+"))
+                .take(2)
+                .joinToString("")
+            val cleanChars = firstTwoWords.filter { it.isLetterOrDigit() }
             val keyword = cleanChars.take(10).ifEmpty { "메모" }
+
             val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
             val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
             if (!dir.exists()) dir.mkdirs()
