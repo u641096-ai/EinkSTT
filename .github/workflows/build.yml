@@ -60,22 +60,24 @@ jobs:
 
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://android.com">
-              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+          <manifest xmlns__A__android="http://android.com">
+              <uses-permission __A__android__B__name="android.permission.WRITE_EXTERNAL_STORAGE" />
+              <uses-permission __A__android__B__name="android.permission.READ_EXTERNAL_STORAGE" />
               <application
-                  android:label="VoiceToTxt"
-                  android:requestLegacyExternalStorage="true"
-                  android:theme="@android:style/Theme.Translucent.NoTitleBar">
-                  <activity android:name=".MainActivity" android:exported="true">
+                  __A__android__B__label="VoiceToTxt"
+                  __A__android__B__requestLegacyExternalStorage="true"
+                  __A__android__B__theme="@android:style/Theme.Translucent.NoTitleBar">
+                  <activity __A__android__B__name=".MainActivity" __A__android__B__exported="true">
                       <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
+                          <action __A__android__B__name="android.intent.action.MAIN" />
+                          <category __A__android__B__name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
               </application>
           </manifest>
           EOF
+
+          sed -i 's/__A__/:/g; s/__B__/:/g' app/src/main/AndroidManifest.xml
 
           cat << 'EOF' > app/src/main/java/com/custom/voicetotxt/MainActivity.kt
           package com.custom.voicetotxt
