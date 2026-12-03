@@ -38,12 +38,17 @@ class MainActivity : Activity(), RecognitionListener {
     private var isTestVisible = false
     private var isDone = false
 
+    private var speechStartTime = 0L
+    private var lastSpeechEndTime = 0L
+
     private val handler = Handler(Looper.getMainLooper())
-    private val restartRunnable = Runnable { startListeningNow() }
+    private val restartRunnable = Runnable { startListeningNow(false) }
+    private val recreateRunnable = Runnable { startListeningNow(true) }
     private val silenceTimeoutMs = 10 * 60 * 1000L
     private val autoSleepRunnable = Runnable { finishAndSave() }
 
     private lateinit var audioManager: AudioManager
+    private var isMuted = false
     private var origMusicVol = 0
     private var origNotifVol = 0
     private var origSystemVol = 0
@@ -149,11 +154,17 @@ class MainActivity : Activity(), RecognitionListener {
         if (perms.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             requestPermissions(perms, 100)
         } else {
-            scheduleRestart(0)
+            startListeningNow(true)
         }
     }
 
-    private fun resetAutoSleepTimer() {
+
+
+
+
+
+
+        private fun resetAutoSleepTimer() {
         if (isDone) return
         handler.removeCallbacks(autoSleepRunnable)
         handler.postDelayed(autoSleepRunnable, silenceTimeoutMs)
@@ -180,6 +191,7 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun muteSystemBeeps() {
+        if (isMuted) return
         try {
             origMusicVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
             origNotifVol = audioManager.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
@@ -187,52 +199,60 @@ class MainActivity : Activity(), RecognitionListener {
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
             audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0)
             audioManager.setStreamVolume(AudioManager.STREAM_SYSTEM, 0, 0)
+            isMuted = true
         } catch (_: Exception) {}
     }
 
-    private fun restoreSystemBeeps() {
-        try {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, origMusicVol, 0)
-            audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, origNotifVol, 0)
-            audioManager.setStreamVolume(AudioManager.STREAM_SYSTEM, origSystemVol, 0)
-        } catch (_: Exception) {}
+    private fun restoreSystemBeepsDelayed() {
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!isMuted) return@postDelayed
+            try {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, origMusicVol, 0)
+                audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, origNotifVol, 0)
+                audioManager.setStreamVolume(AudioManager.STREAM_SYSTEM, origSystemVol, 0)
+                isMuted = false
+            } catch (_: Exception) {}
+        }, 800)
     }
 
     private fun updateTestText() {
         if (!isTestVisible) return
-        val combined = (buffer.toString() + currentPartial).trim()
+        val sep = if (buffer.isEmpty() || currentPartial.isEmpty()) "" else " "
+        val combined = (buffer.toString() + sep + currentPartial).trim()
         testView.text = if (combined.isEmpty()) "(인식 대기중)" else combined
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            scheduleRestart(0)
+            startListeningNow(true)
         } else {
             statusView.text = "[ 녹음실패! ]"
-            restoreSystemBeeps()
+            restoreSystemBeepsDelayed()
             finish()
         }
     }
 
-    private fun scheduleRestart(delayMs: Long) {
+    private fun scheduleRestart(delayMs: Long, recreate: Boolean = false) {
         if (isDone) return
         handler.removeCallbacks(restartRunnable)
-        handler.postDelayed(restartRunnable, delayMs)
+        handler.removeCallbacks(recreateRunnable)
+        handler.postDelayed(if (recreate) recreateRunnable else restartRunnable, delayMs)
     }
 
-    private fun startListeningNow() {
+    private fun startListeningNow(forceRecreate: Boolean) {
         if (isDone) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             statusView.text = "[ 녹음실패! ]"
             return
         }
-        try {
-            recognizer?.cancel()
-            recognizer?.destroy()
-        } catch (_: Exception) {}
-
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(this@MainActivity)
+        if (forceRecreate || recognizer == null) {
+            try {
+                recognizer?.cancel()
+                recognizer?.destroy()
+            } catch (_: Exception) {}
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(this@MainActivity)
+            }
         }
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -246,16 +266,29 @@ class MainActivity : Activity(), RecognitionListener {
         try {
             recognizer?.startListening(intent)
         } catch (_: Exception) {
-            scheduleRestart(500)
+            scheduleRestart(200, true)
         }
     }
 
-    override fun onReadyForSpeech(params: Bundle?) {
+
+
+
+
+
+
+
+        override fun onReadyForSpeech(params: Bundle?) {
         if (statusView.text != "[ 녹음중.. ]") {
             statusView.text = "[ 녹음중.. ]"
         }
     }
-    override fun onBeginningOfSpeech() {}
+
+    override fun onBeginningOfSpeech() {
+        if (speechStartTime == 0L) {
+            speechStartTime = System.currentTimeMillis()
+        }
+    }
+
     override fun onRmsChanged(rmsdB: Float) {}
     override fun onBufferReceived(buffer: ByteArray?) {}
     override fun onEndOfSpeech() {}
@@ -266,17 +299,22 @@ class MainActivity : Activity(), RecognitionListener {
         if (firstChunk.isEmpty()) {
             firstChunk = clean
         }
-        buffer.append(clean).append(". ")
+        if (buffer.isNotEmpty()) {
+            val start = if (speechStartTime > 0L) speechStartTime else System.currentTimeMillis()
+            val gap = start - lastSpeechEndTime
+            if (gap >= 3000L) {
+                buffer.append(". ")
+            } else {
+                buffer.append(" ")
+            }
+        }
+        buffer.append(clean)
+        lastSpeechEndTime = System.currentTimeMillis()
+        speechStartTime = 0L
         saveTempBackup()
         resetAutoSleepTimer()
     }
 
-
-
-
-
-
-    
     override fun onError(error: Int) {
         if (isDone) return
         if (currentPartial.isNotEmpty()) {
@@ -286,85 +324,110 @@ class MainActivity : Activity(), RecognitionListener {
         }
         if (error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
             statusView.text = "[ 녹음실패! ]"
-} else if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-statusView.text = "[ 오류! ]"
-}
-scheduleRestart(300)
-}
-override fun onResults(results: Bundle?) {
-val part = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-if (!part.isNullOrEmpty()) {
-appendChunk(part)
-}
-currentPartial = ""
-updateTestText()
-if (!isDone) scheduleRestart(200)
-}
-override fun onPartialResults(partialResults: Bundle?) {
-val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-if (!partial.isNullOrEmpty()) {
-currentPartial = partial
-resetAutoSleepTimer()
-updateTestText()
-}
-}
-override fun onEvent(eventType: Int, params: Bundle?) {}
-override fun onBackPressed() {
-finishAndSave()
-}
-override fun onDestroy() {
-handler.removeCallbacks(restartRunnable)
-handler.removeCallbacks(autoSleepRunnable)
-restoreSystemBeeps()
-super.onDestroy()
-}
-private fun saveTempBackup() {
-try {
-val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
-if (!dir.exists()) dir.mkdirs()
-File(dir, ".autosave_temp.txt").writeText(buffer.toString())
-} catch (_: Exception) {}
-}
-private fun finishAndSave() {
-if (isDone) return
-isDone = true
-handler.removeCallbacks(restartRunnable)
-handler.removeCallbacks(autoSleepRunnable)
-try {
-recognizer?.cancel()
-recognizer?.destroy()
-} catch (_: Exception) {}
-restoreSystemBeeps()
-if (currentPartial.isNotEmpty()) {
-appendChunk(currentPartial)
-currentPartial = ""
-}
-val tempFile = File(Environment.getExternalStorageDirectory(), "VoiceMemo/.autosave_temp.txt")
-var finalText = buffer.toString().trim()
-if (finalText.isEmpty() && tempFile.exists()) {
-finalText = tempFile.readText().trim()
-}
-if (finalText.isNotEmpty()) {
-if (!finalText.endsWith(".")) {
-finalText += "."
-}
-try {
-val baseForKeyword = firstChunk.ifEmpty { finalText }
-val cleanChars = baseForKeyword.filter { it.isLetterOrDigit() }
-val keyword = cleanChars.take(10).ifEmpty { "메모" }
-val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
-val fileName = "stt${dateStr}_${keyword}.txt"
-val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
-if (!dir.exists()) dir.mkdirs()
-File(dir, fileName).appendText(finalText + "\n")
-if (tempFile.exists()) tempFile.delete()
-Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
-} catch (e: Exception) {
-Toast.makeText(this, "저장 오류: ${e.message}", Toast.LENGTH_SHORT).show()
-}
-} else {
-Toast.makeText(this, "인식된 내용이 없습니다.", Toast.LENGTH_SHORT).show()
-}
-finish()
-}
+            scheduleRestart(300, true)
+        } else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
+            scheduleRestart(150, true)
+        } else {
+            if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                statusView.text = "[ 오류! ]"
+            }
+            startListeningNow(false)
+        }
+    }
+
+    override fun onResults(results: Bundle?) {
+        if (isDone) return
+        val part = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+        if (!part.isNullOrEmpty()) {
+            appendChunk(part)
+        }
+        currentPartial = ""
+        updateTestText()
+        startListeningNow(false)
+    }
+
+    override fun onPartialResults(partialResults: Bundle?) {
+        if (isDone) return
+        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+        if (!partial.isNullOrEmpty()) {
+            if (speechStartTime == 0L) {
+                speechStartTime = System.currentTimeMillis()
+            }
+            currentPartial = partial
+            resetAutoSleepTimer()
+            updateTestText()
+        }
+    }
+
+    override fun onEvent(eventType: Int, params: Bundle?) {}
+
+    override fun onBackPressed() {
+        finishAndSave()
+    }
+
+    override fun onDestroy() {
+        isDone = true
+        handler.removeCallbacksAndMessages(null)
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+            recognizer = null
+        } catch (_: Exception) {}
+        restoreSystemBeepsDelayed()
+        super.onDestroy()
+    }
+
+    private fun saveTempBackup() {
+        try {
+            val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, ".autosave_temp.txt").writeText(buffer.toString())
+        } catch (_: Exception) {}
+    }
+
+    private fun finishAndSave() {
+        if (isDone) return
+        isDone = true
+        handler.removeCallbacksAndMessages(null)
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+            recognizer = null
+        } catch (_: Exception) {}
+
+        if (currentPartial.isNotEmpty()) {
+            appendChunk(currentPartial)
+            currentPartial = ""
+        }
+
+        val tempFile = File(Environment.getExternalStorageDirectory(), "VoiceMemo/.autosave_temp.txt")
+        var finalText = buffer.toString().trim()
+        if (finalText.isEmpty() && tempFile.exists()) {
+            finalText = tempFile.readText().trim()
+        }
+
+        if (finalText.isNotEmpty()) {
+            if (!finalText.endsWith(".")) {
+                finalText += "."
+            }
+            try {
+                val baseForKeyword = firstChunk.ifEmpty { finalText }
+                val cleanChars = baseForKeyword.filter { it.isLetterOrDigit() }
+                val keyword = cleanChars.take(10).ifEmpty { "메모" }
+                val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
+                val fileName = "stt${dateStr}_${keyword}.txt"
+                val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, fileName).appendText(finalText + "\n")
+                if (tempFile.exists()) tempFile.delete()
+                Toast.makeText(this, "저장됨: $fileName", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "저장 오류: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(this, "인식된 내용이 없습니다.", Toast.LENGTH_SHORT).show()
+        }
+        restoreSystemBeepsDelayed()
+        finish()
+    }
 }
