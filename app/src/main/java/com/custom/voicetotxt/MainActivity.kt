@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.KeyEvent
@@ -38,6 +39,8 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
     private var wavRecorder: WavRecorder? = null
@@ -45,6 +48,10 @@ class MainActivity : Activity() {
     private var isProcessing = false
     private var receivedText = ""
 
+    private var lastStatusMessage = "연결확인"
+    private var lastStatusIsError = true
+
+    private lateinit var rootContainer: FrameLayout
     private lateinit var mainPageLayout: LinearLayout
     private lateinit var settingsPageLayout: LinearLayout
 
@@ -80,7 +87,7 @@ class MainActivity : Activity() {
             setBackgroundDrawableResource(android.R.color.white)
         }
 
-        val rootContainer = FrameLayout(this).apply {
+        rootContainer = FrameLayout(this).apply {
             isFocusable = false
             defaultFocusHighlightEnabled = false
             setBackgroundColor(Color.WHITE)
@@ -107,7 +114,27 @@ class MainActivity : Activity() {
         }
     }
 
+
+
+        private fun refreshMainPageUI() {
+        val currentText = if (::resultEdit.isInitialized) resultEdit.text.toString() else receivedText
+        val isResultVisible = if (::resultEdit.isInitialized) resultEdit.visibility == View.VISIBLE else false
+
+        rootContainer.removeView(mainPageLayout)
+        mainPageLayout = buildMainPageLayout()
+        rootContainer.addView(mainPageLayout, 0)
+
+        if (isResultVisible || receivedText.isNotEmpty()) {
+            resultEdit.setText(currentText.ifEmpty { receivedText })
+            resultEdit.visibility = View.VISIBLE
+        }
+    }
+
     private fun buildMainPageLayout(): LinearLayout {
+        val btnSize = getSavedButtonFontSize()
+        val scale = btnSize / 13.5f
+        val strokeWidthPx = max(1, (2f * scale).roundToInt())
+
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             isFocusable = false
@@ -140,9 +167,9 @@ class MainActivity : Activity() {
                 if (wavRecorder?.isRecording != true && !isProcessing) checkReadyAndStart()
             }
         }
-        updateStatus("연결확인", isError = true)
+        updateStatus(lastStatusMessage, isError = lastStatusIsError)
 
-        val settingBtn = createEinkButton("설정", 13f, 18, 9).apply {
+        val settingBtn = createEinkButton("설정", btnSize * 0.96f, 18, 9).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -167,8 +194,8 @@ class MainActivity : Activity() {
 
         val boxBorder = GradientDrawable().apply {
             setColor(Color.WHITE)
-            setStroke(2, Color.BLACK)
-            cornerRadius = 16f
+            setStroke(strokeWidthPx, Color.BLACK)
+            cornerRadius = 16f * scale
         }
 
         val scrollView = ScrollView(this).apply {
@@ -206,25 +233,27 @@ class MainActivity : Activity() {
             )
         }
 
-        val autoSaveBtn = createEinkButton("자동/저장", 13.5f, 12, 7).apply {
+        val gapPx = max(6, (10f * scale).roundToInt())
+
+        val autoSaveBtn = createEinkButton("자동/저장", btnSize, 12, 7).apply {
             setOnClickListener { processAudio(autoClose = true) }
         }
-        val manualCheckBtn = createEinkButton("수동/확인", 13.5f, 12, 7).apply {
+        val manualCheckBtn = createEinkButton("수동/확인", btnSize, 12, 7).apply {
             setOnClickListener { processAudio(autoClose = false) }
         }
-        val manualCloseBtn = createEinkButton("수동/닫기", 13.5f, 12, 7).apply {
+        val manualCloseBtn = createEinkButton("수동/닫기", btnSize, 12, 7).apply {
             setOnClickListener { handleManualClose() }
         }
-        val resetBtn = createEinkButton("초기화", 13.5f, 12, 7).apply {
+        val resetBtn = createEinkButton("초기화", btnSize, 12, 7).apply {
             setOnClickListener { resetAppToInitial() }
         }
 
         btnRow.addView(autoSaveBtn)
-        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
         btnRow.addView(manualCheckBtn)
-        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
         btnRow.addView(manualCloseBtn)
-        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
         btnRow.addView(resetBtn)
 
         layout.addView(topBar)
@@ -240,27 +269,31 @@ class MainActivity : Activity() {
         resultEdit.textSize = getSavedFontSize()
     }
 
-
-
-
-
     private fun updateStatus(message: String, isError: Boolean = false) {
+        lastStatusMessage = message
+        lastStatusIsError = isError
+        val baseStatusSize = getSavedStatusFontSize()
         if (isError) {
             statusView.text = "⚠\uFE0E ${message}!! ⚠\uFE0E"
             statusView.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
-            statusView.textSize = 25f
+            statusView.textSize = baseStatusSize + 2f
         } else {
             statusView.text = "[ $message ]"
             statusView.setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
-            statusView.textSize = 23f
+            statusView.textSize = baseStatusSize
         }
     }
 
     private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
+        val scale = getSavedButtonFontSize() / 13.5f
+        val strokeWidthPx = max(1, (2f * scale).roundToInt())
+        val scaledPadH = max(6, (padH * scale).roundToInt())
+        val scaledPadV = max(4, (padV * scale).roundToInt())
+
         val border = GradientDrawable().apply {
             setColor(Color.WHITE)
-            setStroke(2, Color.BLACK)
-            cornerRadius = 10f
+            setStroke(strokeWidthPx, Color.BLACK)
+            cornerRadius = 10f * scale
         }
         return Button(this).apply {
             text = label
@@ -274,11 +307,13 @@ class MainActivity : Activity() {
             minimumWidth = 0
             minHeight = 0
             minimumHeight = 0
-            setPadding(padH, padV, padH, padV)
+            setPadding(scaledPadH, scaledPadV, scaledPadH, scaledPadV)
         }
     }
 
-    private fun getDefaultBaseUrl(): String {
+
+
+        private fun getDefaultBaseUrl(): String {
         return StringBuilder()
             .append("https://")
             .append("api.")
@@ -310,9 +345,23 @@ class MainActivity : Activity() {
             .getString("groq_model", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo").trim()
     }
 
+    private fun getSavedStatusFontSize(): Float {
+        return getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getFloat("status_font_size", 23f)
+    }
+
     private fun getSavedFontSize(): Float {
         return getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
             .getFloat("body_font_size", 18f)
+    }
+
+    private fun getSavedButtonFontSize(): Float {
+        return getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getFloat("button_font_size", 13.5f)
+    }
+
+    private fun formatSizeNumber(value: Float): String {
+        return if (value % 1f == 0f) value.toInt().toString() else value.toString()
     }
 
     private fun isNetworkConnected(): Boolean {
@@ -346,6 +395,9 @@ class MainActivity : Activity() {
 
     private fun openSettingsPage() {
         settingsPageLayout.removeAllViews()
+        val uiSize = getSavedButtonFontSize()
+        val scale = uiSize / 13.5f
+        val strokeWidthPx = max(1, (2f * scale).roundToInt())
 
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -359,7 +411,7 @@ class MainActivity : Activity() {
 
         val backArrowView = TextView(this).apply {
             text = "←"
-            textSize = 24f
+            textSize = uiSize * 1.75f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.BLACK)
             setPadding(6, 4, 18, 4)
@@ -368,17 +420,17 @@ class MainActivity : Activity() {
 
         val titleView = TextView(this).apply {
             text = "API 및 모델 설정"
-            textSize = 18f
+            textSize = uiSize * 1.3f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.BLACK)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val cancelPageBtn = createEinkButton("취소", 13.5f, 18, 8).apply {
+        val cancelPageBtn = createEinkButton("취소", uiSize, 18, 8).apply {
             setOnClickListener { closeSettingsPage() }
         }
 
-        val savePageBtn = createEinkButton("저장", 13.5f, 18, 8)
+        val savePageBtn = createEinkButton("저장", uiSize, 18, 8)
 
         headerRow.addView(backArrowView)
         headerRow.addView(titleView)
@@ -390,7 +442,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                2
+                strokeWidthPx
             ).apply { setMargins(0, 0, 0, 18) }
         }
 
@@ -402,7 +454,7 @@ class MainActivity : Activity() {
         val urlLabel = TextView(this).apply {
             text = "API 서버 주소 (Base URL)"
             setTextColor(Color.BLACK)
-            textSize = 14f
+            textSize = uiSize
         }
 
         val urlRow = LinearLayout(this).apply {
@@ -414,12 +466,12 @@ class MainActivity : Activity() {
             hint = getDefaultBaseUrl()
             setText(getSavedBaseUrl())
             setTextColor(Color.BLACK)
-            textSize = 13f
+            textSize = uiSize
             isSingleLine = true
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val resetUrlBtn = createEinkButton("기본값", 12f, 16, 10).apply {
+        val resetUrlBtn = createEinkButton("기본값", uiSize * 0.9f, 16, 10).apply {
             setOnClickListener {
                 urlInput.setText(getDefaultBaseUrl())
                 urlInput.setSelection(urlInput.text.length)
@@ -433,7 +485,7 @@ class MainActivity : Activity() {
         val keyLabel = TextView(this).apply {
             text = "\nAPI Key (1회 저장 시 영구 유지)"
             setTextColor(Color.BLACK)
-            textSize = 14f
+            textSize = uiSize
         }
 
         val keyRow = LinearLayout(this).apply {
@@ -446,11 +498,12 @@ class MainActivity : Activity() {
             hint = "gsk_... 또는 sk-..."
             setText(getSavedApiKey())
             setTextColor(Color.BLACK)
+            textSize = uiSize
             transformationMethod = PasswordTransformationMethod.getInstance()
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val toggleKeyBtn = createEinkButton("보기", 13f, 18, 10).apply {
+        val toggleKeyBtn = createEinkButton("보기", uiSize * 0.95f, 18, 10).apply {
             setOnClickListener {
                 isKeyVisible = !isKeyVisible
                 keyInput.transformationMethod = if (isKeyVisible) null else PasswordTransformationMethod.getInstance()
@@ -469,7 +522,7 @@ class MainActivity : Activity() {
                 val modelLabel = TextView(this).apply {
             text = "\n음성인식 모델 선택"
             setTextColor(Color.BLACK)
-            textSize = 14f
+            textSize = uiSize
         }
 
         val currentModel = getSavedModel()
@@ -477,16 +530,19 @@ class MainActivity : Activity() {
         val rbTurbo = RadioButton(this).apply {
             text = "whisper-large-v3-turbo (빠름/추천)"
             setTextColor(Color.BLACK)
+            textSize = uiSize
             id = View.generateViewId()
         }
         val rbLarge = RadioButton(this).apply {
             text = "whisper-large-v3 (고정밀)"
             setTextColor(Color.BLACK)
+            textSize = uiSize
             id = View.generateViewId()
         }
         val rbCustom = RadioButton(this).apply {
             text = "직접 입력 (예: whisper-1)"
             setTextColor(Color.BLACK)
+            textSize = uiSize
             id = View.generateViewId()
         }
         radioGroup.addView(rbTurbo)
@@ -496,6 +552,7 @@ class MainActivity : Activity() {
         val customModelInput = EditText(this).apply {
             hint = "모델명 직접 입력"
             setTextColor(Color.BLACK)
+            textSize = uiSize
         }
 
         when (currentModel) {
@@ -507,59 +564,89 @@ class MainActivity : Activity() {
             }
         }
 
-        val fontLabel = TextView(this).apply {
-            text = "\n본문 글자 크기"
-            setTextColor(Color.BLACK)
-            textSize = 14f
-        }
-
-        val fontGroup = RadioGroup(this).apply {
+        val sizeHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 20, 0, 6)
         }
-        val rbFont15 = RadioButton(this).apply {
-            text = "작게 "
-            setTextColor(Color.BLACK)
-            textSize = 13f
-            id = View.generateViewId()
-        }
-        val rbFont18 = RadioButton(this).apply {
-            text = "보통 "
-            setTextColor(Color.BLACK)
-            textSize = 13f
-            id = View.generateViewId()
-        }
-        val rbFont22 = RadioButton(this).apply {
-            text = "크게 "
-            setTextColor(Color.BLACK)
-            textSize = 13f
-            id = View.generateViewId()
-        }
-        val rbFont26 = RadioButton(this).apply {
-            text = "아주크게"
-            setTextColor(Color.BLACK)
-            textSize = 13f
-            id = View.generateViewId()
-        }
-        fontGroup.addView(rbFont15)
-        fontGroup.addView(rbFont18)
-        fontGroup.addView(rbFont22)
-        fontGroup.addView(rbFont26)
 
-        when (getSavedFontSize()) {
-            15f -> fontGroup.check(rbFont15.id)
-            22f -> fontGroup.check(rbFont22.id)
-            26f -> fontGroup.check(rbFont26.id)
-            else -> fontGroup.check(rbFont18.id)
+        val sizeSectionLabel = TextView(this).apply {
+            text = "글씨 크기 설정 (에러는 상태창 +2)"
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+
+        val inputBoxWidth = max(120, (140f * scale).roundToInt())
+
+        val statusSizeInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(formatSizeNumber(getSavedStatusFontSize()))
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(inputBoxWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+
+        val bodySizeInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(formatSizeNumber(getSavedFontSize()))
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(inputBoxWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+
+        val buttonSizeInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(formatSizeNumber(getSavedButtonFontSize()))
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(inputBoxWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+
+        val resetSizeBtn = createEinkButton("기본값", uiSize * 0.9f, 16, 8).apply {
+            setOnClickListener {
+                statusSizeInput.setText("23")
+                bodySizeInput.setText("18")
+                buttonSizeInput.setText("13.5")
+            }
+        }
+
+        sizeHeaderRow.addView(sizeSectionLabel)
+        sizeHeaderRow.addView(resetSizeBtn)
+
+        fun createSizeInputRow(labelText: String, edit: EditText): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(8, 2, 0, 2)
+                addView(TextView(this@MainActivity).apply {
+                    text = labelText
+                    setTextColor(Color.BLACK)
+                    textSize = uiSize
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                addView(edit)
+            }
+        }
+
+        val statusSizeRow = createSizeInputRow("1. 상태창 글씨 크기", statusSizeInput)
+        val bodySizeRow = createSizeInputRow("2. 본문 글씨 크기", bodySizeInput)
+        val buttonSizeRow = createSizeInputRow("3. 버튼/설정 글씨 크기", buttonSizeInput)
 
         val testResultView = TextView(this).apply {
             text = "▶ 테스트 버튼을 눌러 서버, 키, 모델을 확인하세요."
             setTextColor(Color.BLACK)
-            textSize = 14f
-            setPadding(0, 16, 0, 12)
+            textSize = uiSize
+            setPadding(0, 18, 0, 12)
         }
 
-        val verifyBtn = createEinkButton("연결 및 모델 테스트", 14f, 22, 12).apply {
+        val verifyBtn = createEinkButton("연결 및 모델 테스트", uiSize, 22, 12).apply {
             setOnClickListener {
                 val testUrl = normalizeBaseUrl(urlInput.text.toString())
                 val testKey = keyInput.text.toString().replace(Regex("\\s+"), "")
@@ -592,21 +679,20 @@ class MainActivity : Activity() {
                 rbLarge.id -> "whisper-large-v3"
                 else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
             }
-            val newFontSize = when (fontGroup.checkedRadioButtonId) {
-                rbFont15.id -> 15f
-                rbFont22.id -> 22f
-                rbFont26.id -> 26f
-                else -> 18f
-            }
+            val newStatusSize = (statusSizeInput.text.toString().trim().toFloatOrNull() ?: 23f).coerceIn(10f, 50f)
+            val newBodySize = (bodySizeInput.text.toString().trim().toFloatOrNull() ?: 18f).coerceIn(10f, 50f)
+            val newButtonSize = (buttonSizeInput.text.toString().trim().toFloatOrNull() ?: 13.5f).coerceIn(8f, 36f)
+
             getSharedPreferences("stt_prefs", Context.MODE_PRIVATE).edit()
                 .putString("api_base_url", newUrl)
                 .putString("groq_api_key", newKey)
                 .putString("groq_model", newModel)
-                .putFloat("body_font_size", newFontSize)
+                .putFloat("status_font_size", newStatusSize)
+                .putFloat("body_font_size", newBodySize)
+                .putFloat("button_font_size", newButtonSize)
                 .apply()
 
-            modelView.text = "Model: " + newModel
-            resultEdit.textSize = newFontSize
+            refreshMainPageUI()
             closeSettingsPage()
             checkReadyAndStart()
         }
@@ -618,8 +704,10 @@ class MainActivity : Activity() {
         container.addView(modelLabel)
         container.addView(radioGroup)
         container.addView(customModelInput)
-        container.addView(fontLabel)
-        container.addView(fontGroup)
+        container.addView(sizeHeaderRow)
+        container.addView(statusSizeRow)
+        container.addView(bodySizeRow)
+        container.addView(buttonSizeRow)
         container.addView(testResultView)
         container.addView(verifyBtn)
 
@@ -640,7 +728,10 @@ class MainActivity : Activity() {
         settingsPageLayout.visibility = View.VISIBLE
     }
 
-    private fun verifyApiKeyAndModel(baseUrl: String, apiKey: String, modelName: String): String {
+
+
+
+        private fun verifyApiKeyAndModel(baseUrl: String, apiKey: String, modelName: String): String {
         return try {
             val url = URL(baseUrl + "models/" + modelName)
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -685,9 +776,7 @@ class MainActivity : Activity() {
         }
     }
 
-
-
-        private fun resetAppToInitial() {
+    private fun resetAppToInitial() {
         if (isProcessing) {
             Toast.makeText(this, "전송 중에는 초기화할 수 없습니다.", Toast.LENGTH_SHORT).show()
             return
@@ -766,7 +855,7 @@ class MainActivity : Activity() {
                             resultEdit.visibility = View.VISIBLE
                         }
                     } else {
-                        updateStatus("전송실패 (빈응답)", isError = true)
+                        updateStatus("내용없음", isError = true)
                     }
                 }
             } catch (e: Exception) {
@@ -782,8 +871,13 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun uploadToWhisperApi(baseUrl: String, file: File, apiKey: String, modelName: String): String {
+
+
+
+
+        private fun uploadToWhisperApi(baseUrl: String, file: File, apiKey: String, modelName: String): String {
         val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
+        val promptText = "안녕하세요. 오늘 할 일을 말씀드리겠습니다. 문장이 끝날 때마다 마침표를 찍어주세요."
         val url = URL(baseUrl + "audio/transcriptions")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -807,7 +901,7 @@ class MainActivity : Activity() {
 
             out.writeBytes("--" + boundary + "\r\n")
             out.writeBytes("Content-Disposition: form-data; name=\"prompt\"\r\n\r\n")
-            out.write("안녕하세요. 오늘 할 일을 말씀드리겠습니다. 문장이 끝날 때마다 마침표를 찍어주세요.\r\n".toByteArray(Charsets.UTF_8))
+            out.write((promptText + "\r\n").toByteArray(Charsets.UTF_8))
 
             out.writeBytes("--" + boundary + "\r\n")
             out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n")
@@ -830,7 +924,8 @@ class MainActivity : Activity() {
         if (code !in 200..299) {
             throw RuntimeException("HTTP " + code)
         }
-        return JSONObject(response).optString("text", "").trim()
+        val resultText = JSONObject(response).optString("text", "").trim()
+        return if (resultText == promptText) "" else resultText
     }
 
     private fun formatSentencesWithDoubleSpace(raw: String): String {
@@ -902,7 +997,3 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 }
-
-
-
-    
