@@ -81,6 +81,8 @@ class MainActivity : Activity() {
         }
 
         val rootContainer = FrameLayout(this).apply {
+            isFocusable = false
+            defaultFocusHighlightEnabled = false
             setBackgroundColor(Color.WHITE)
         }
 
@@ -108,11 +110,15 @@ class MainActivity : Activity() {
     private fun buildMainPageLayout(): LinearLayout {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            isFocusable = false
+            defaultFocusHighlightEnabled = false
             setBackgroundColor(Color.WHITE)
             setPadding(32, 28, 32, 28)
         }
 
         val topBar = FrameLayout(this).apply {
+            isFocusable = false
+            defaultFocusHighlightEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -120,6 +126,8 @@ class MainActivity : Activity() {
         }
 
         statusView = TextView(this).apply {
+            isFocusable = false
+            defaultFocusHighlightEnabled = false
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -147,6 +155,8 @@ class MainActivity : Activity() {
         topBar.addView(settingBtn)
 
         modelView = TextView(this).apply {
+            isFocusable = false
+            defaultFocusHighlightEnabled = false
             text = "Model: " + getSavedModel()
             textSize = 13f
             setTextColor(Color.BLACK)
@@ -162,6 +172,8 @@ class MainActivity : Activity() {
         }
 
         val scrollView = ScrollView(this).apply {
+            isFocusable = false
+            defaultFocusHighlightEnabled = false
             background = boxBorder
             setPadding(24, 24, 24, 24)
             layoutParams = LinearLayout.LayoutParams(
@@ -185,6 +197,8 @@ class MainActivity : Activity() {
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            isFocusable = false
+            defaultFocusHighlightEnabled = false
             setBackgroundColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -229,6 +243,7 @@ class MainActivity : Activity() {
 
 
 
+
     private fun updateStatus(message: String, isError: Boolean = false) {
         if (isError) {
             statusView.text = "⚠\uFE0E ${message}!! ⚠\uFE0E"
@@ -253,6 +268,8 @@ class MainActivity : Activity() {
             setTextColor(Color.BLACK)
             background = border
             stateListAnimator = null
+            isFocusable = false
+            defaultFocusHighlightEnabled = false
             minWidth = 0
             minimumWidth = 0
             minHeight = 0
@@ -449,9 +466,7 @@ class MainActivity : Activity() {
 
 
 
-
-
-        val modelLabel = TextView(this).apply {
+                val modelLabel = TextView(this).apply {
             text = "\n음성인식 모델 선택"
             setTextColor(Color.BLACK)
             textSize = 14f
@@ -672,9 +687,7 @@ class MainActivity : Activity() {
 
 
 
-
-
-    private fun resetAppToInitial() {
+        private fun resetAppToInitial() {
         if (isProcessing) {
             Toast.makeText(this, "전송 중에는 초기화할 수 없습니다.", Toast.LENGTH_SHORT).show()
             return
@@ -859,7 +872,7 @@ class MainActivity : Activity() {
             targetFile.writeText(text + "\n")
             audioFile?.delete()
             Toast.makeText(this, "저장됨: " + targetFile.name, Toast.LENGTH_SHORT).show()
-            finish()
+            finishAndRemoveTask()
         } catch (_: Exception) {
             updateStatus("기타오류", isError = true)
         }
@@ -890,7 +903,6 @@ class MainActivity : Activity() {
     }
 }
 
-    
-        
+
 
     
