@@ -1,12 +1,11 @@
-// ===== [ 1/4 파트: 패키지, 임포트, 메인 화면 구성 ] =====
 package com.custom.voicetotxt
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -45,6 +44,9 @@ class MainActivity : Activity() {
     private var isProcessing = false
     private var receivedText = ""
 
+    private lateinit var mainPageLayout: LinearLayout
+    private lateinit var settingsPageLayout: LinearLayout
+
     private lateinit var statusView: TextView
     private lateinit var modelView: TextView
     private lateinit var resultEdit: EditText
@@ -77,7 +79,33 @@ class MainActivity : Activity() {
             setBackgroundDrawableResource(android.R.color.white)
         }
 
-        val rootLayout = LinearLayout(this).apply {
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.WHITE)
+        }
+
+        mainPageLayout = buildMainPageLayout()
+        settingsPageLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            setPadding(32, 28, 32, 28)
+            visibility = View.GONE
+        }
+
+        rootContainer.addView(mainPageLayout)
+        rootContainer.addView(settingsPageLayout)
+        setContentView(rootContainer)
+
+        val perms = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (perms.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
+            requestPermissions(perms, 100)
+        } else {
+            checkReadyAndStart()
+            if (wavRecorder?.isRecording != true) handler.postDelayed(netWatchRunnable, 1500)
+        }
+    }
+
+    private fun buildMainPageLayout(): LinearLayout {
+        val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
             setPadding(32, 28, 32, 28)
@@ -91,8 +119,6 @@ class MainActivity : Activity() {
         }
 
         statusView = TextView(this).apply {
-            text = "[ 연결확인! ]"
-            textSize = 23f
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -105,6 +131,7 @@ class MainActivity : Activity() {
                 if (wavRecorder?.isRecording != true && !isProcessing) checkReadyAndStart()
             }
         }
+        updateStatus("연결확인", isError = true)
 
         val settingBtn = createEinkButton("설정", 13f, 18, 9).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -112,7 +139,7 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.END or Gravity.CENTER_VERTICAL
             )
-            setOnClickListener { showSettingsDialog() }
+            setOnClickListener { openSettingsPage() }
         }
 
         topBar.addView(statusView)
@@ -185,19 +212,11 @@ class MainActivity : Activity() {
         btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
         btnRow.addView(resetBtn)
 
-        rootLayout.addView(topBar)
-        rootLayout.addView(modelView)
-        rootLayout.addView(scrollView)
-        rootLayout.addView(btnRow)
-        setContentView(rootLayout)
-
-        val perms = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        if (perms.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
-            requestPermissions(perms, 100)
-        } else {
-            checkReadyAndStart()
-            if (wavRecorder?.isRecording != true) handler.postDelayed(netWatchRunnable, 1500)
-        }
+        layout.addView(topBar)
+        layout.addView(modelView)
+        layout.addView(scrollView)
+        layout.addView(btnRow)
+        return layout
     }
 
     override fun onResume() {
@@ -209,7 +228,18 @@ class MainActivity : Activity() {
 
 
 
-    // ===== [ 2/4 파트: 설정값 저장/로드 및 설정창 UI 전반부 ] =====
+    private fun updateStatus(message: String, isError: Boolean = false) {
+        if (isError) {
+            statusView.text = "⚠ ${message}!! ⚠"
+            statusView.setTypeface(null, Typeface.BOLD)
+            statusView.textSize = 25f
+        } else {
+            statusView.text = "[ $message ]"
+            statusView.setTypeface(null, Typeface.NORMAL)
+            statusView.textSize = 23f
+        }
+    }
+
     private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val border = GradientDrawable().apply {
             setColor(Color.WHITE)
@@ -281,20 +311,74 @@ class MainActivity : Activity() {
     private fun checkReadyAndStart() {
         if (wavRecorder?.isRecording == true || isProcessing) return
         if (!isNetworkConnected()) {
-            statusView.text = "[ 연결확인! ]"
+            updateStatus("연결확인", isError = true)
             return
         }
         if (getSavedApiKey().isEmpty()) {
-            statusView.text = "[ API 입력 확인! ]"
+            updateStatus("API 입력 확인", isError = true)
             return
         }
         startRecording()
     }
 
-    private fun showSettingsDialog() {
+    private fun closeSettingsPage() {
+        settingsPageLayout.visibility = View.GONE
+        mainPageLayout.visibility = View.VISIBLE
+    }
+
+    private fun openSettingsPage() {
+        settingsPageLayout.removeAllViews()
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 4, 0, 18)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val backArrowView = TextView(this).apply {
+            text = "←"
+            textSize = 24f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.BLACK)
+            setPadding(6, 4, 18, 4)
+            setOnClickListener { closeSettingsPage() }
+        }
+
+        val titleView = TextView(this).apply {
+            text = "API 및 모델 설정"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val cancelPageBtn = createEinkButton("취소", 13.5f, 18, 8).apply {
+            setOnClickListener { closeSettingsPage() }
+        }
+
+        val savePageBtn = createEinkButton("저장", 13.5f, 18, 8)
+
+        headerRow.addView(backArrowView)
+        headerRow.addView(titleView)
+        headerRow.addView(cancelPageBtn)
+        headerRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
+        headerRow.addView(savePageBtn)
+
+        val divider = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                2
+            ).apply { setMargins(0, 0, 0, 18) }
+        }
+
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 20, 36, 20)
+            setPadding(8, 4, 8, 24)
         }
 
         val urlLabel = TextView(this).apply {
@@ -365,8 +449,9 @@ class MainActivity : Activity() {
 
 
 
-                // ===== [ 3/4 파트: 모델 선택, 본문 글자 크기, 검은 테두리 취소/저장 버튼 ] =====
-        val modelLabel = TextView(this).apply {
+
+
+                val modelLabel = TextView(this).apply {
             text = "\n음성인식 모델 선택"
             setTextColor(Color.BLACK)
             textSize = 14f
@@ -484,52 +569,32 @@ class MainActivity : Activity() {
             }
         }
 
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("API 및 모델 설정")
-            .create()
-
-        val dialogActionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, 24, 0, 4)
-        }
-
-        val cancelDialogBtn = createEinkButton("취소", 14f, 24, 10).apply {
-            setOnClickListener { dialog.dismiss() }
-        }
-
-        val saveDialogBtn = createEinkButton("저장", 14f, 24, 10).apply {
-            setOnClickListener {
-                val newUrl = normalizeBaseUrl(urlInput.text.toString())
-                val newKey = keyInput.text.toString().replace(Regex("\\s+"), "")
-                val newModel = when (radioGroup.checkedRadioButtonId) {
-                    rbTurbo.id -> "whisper-large-v3-turbo"
-                    rbLarge.id -> "whisper-large-v3"
-                    else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
-                }
-                val newFontSize = when (fontGroup.checkedRadioButtonId) {
-                    rbFont15.id -> 15f
-                    rbFont22.id -> 22f
-                    rbFont26.id -> 26f
-                    else -> 18f
-                }
-                getSharedPreferences("stt_prefs", Context.MODE_PRIVATE).edit()
-                    .putString("api_base_url", newUrl)
-                    .putString("groq_api_key", newKey)
-                    .putString("groq_model", newModel)
-                    .putFloat("body_font_size", newFontSize)
-                    .apply()
-
-                modelView.text = "Model: " + newModel
-                resultEdit.textSize = newFontSize
-                dialog.dismiss()
-                checkReadyAndStart()
+        savePageBtn.setOnClickListener {
+            val newUrl = normalizeBaseUrl(urlInput.text.toString())
+            val newKey = keyInput.text.toString().replace(Regex("\\s+"), "")
+            val newModel = when (radioGroup.checkedRadioButtonId) {
+                rbTurbo.id -> "whisper-large-v3-turbo"
+                rbLarge.id -> "whisper-large-v3"
+                else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
             }
-        }
+            val newFontSize = when (fontGroup.checkedRadioButtonId) {
+                rbFont15.id -> 15f
+                rbFont22.id -> 22f
+                rbFont26.id -> 26f
+                else -> 18f
+            }
+            getSharedPreferences("stt_prefs", Context.MODE_PRIVATE).edit()
+                .putString("api_base_url", newUrl)
+                .putString("groq_api_key", newKey)
+                .putString("groq_model", newModel)
+                .putFloat("body_font_size", newFontSize)
+                .apply()
 
-        dialogActionRow.addView(cancelDialogBtn)
-        dialogActionRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(16, 1) })
-        dialogActionRow.addView(saveDialogBtn)
+            modelView.text = "Model: " + newModel
+            resultEdit.textSize = newFontSize
+            closeSettingsPage()
+            checkReadyAndStart()
+        }
 
         container.addView(urlLabel)
         container.addView(urlRow)
@@ -542,23 +607,22 @@ class MainActivity : Activity() {
         container.addView(fontGroup)
         container.addView(testResultView)
         container.addView(verifyBtn)
-        container.addView(dialogActionRow)
 
-        val scroll = ScrollView(this).apply { addView(container) }
-        dialog.setView(scroll)
-
-        dialog.window?.apply {
-            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0f)
-            val einkDialogBg = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                setStroke(2, Color.BLACK)
-                cornerRadius = 14f
-            }
-            setBackgroundDrawable(einkDialogBg)
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            addView(container)
         }
 
-        dialog.show()
+        settingsPageLayout.addView(headerRow)
+        settingsPageLayout.addView(divider)
+        settingsPageLayout.addView(scroll)
+
+        mainPageLayout.visibility = View.GONE
+        settingsPageLayout.visibility = View.VISIBLE
     }
 
     private fun verifyApiKeyAndModel(baseUrl: String, apiKey: String, modelName: String): String {
@@ -587,7 +651,7 @@ class MainActivity : Activity() {
             checkReadyAndStart()
             if (wavRecorder?.isRecording != true) handler.postDelayed(netWatchRunnable, 1500)
         } else {
-            statusView.text = "[ 기타오류! ]"
+            updateStatus("기타오류", isError = true)
         }
     }
 
@@ -598,11 +662,11 @@ class MainActivity : Activity() {
         val rec = WavRecorder(file)
         if (rec.start()) {
             wavRecorder = rec
-            statusView.text = "[ 녹음중.. ]"
+            updateStatus("녹음중..")
             handler.removeCallbacks(autoTimeoutRunnable)
             handler.postDelayed(autoTimeoutRunnable, maxRecordMs)
         } else {
-            statusView.text = "[ 기타오류! ]"
+            updateStatus("기타오류", isError = true)
         }
     }
 
@@ -611,9 +675,6 @@ class MainActivity : Activity() {
 
 
 
-
-
-        // ===== [ 4/4 파트: WAV 전송, 초기화, 앞 두 단어 자동 제목 저장 및 종료 ] =====
     private fun resetAppToInitial() {
         if (isProcessing) {
             Toast.makeText(this, "전송 중에는 초기화할 수 없습니다.", Toast.LENGTH_SHORT).show()
@@ -632,7 +693,7 @@ class MainActivity : Activity() {
         receivedText = ""
         resultEdit.setText("")
         resultEdit.visibility = View.GONE
-        statusView.text = "[ 연결확인! ]"
+        updateStatus("연결확인", isError = true)
         modelView.text = "Model: " + getSavedModel()
         resultEdit.textSize = getSavedFontSize()
 
@@ -646,12 +707,12 @@ class MainActivity : Activity() {
     private fun processAudio(autoClose: Boolean) {
         if (isProcessing) return
         if (!isNetworkConnected()) {
-            statusView.text = "[ 연결확인! ]"
+            updateStatus("연결확인", isError = true)
             return
         }
         val apiKey = getSavedApiKey()
         if (apiKey.isEmpty()) {
-            statusView.text = "[ API 입력 확인! ]"
+            updateStatus("API 입력 확인", isError = true)
             return
         }
 
@@ -668,12 +729,12 @@ class MainActivity : Activity() {
 
         val file = audioFile
         if (file == null || !file.exists() || file.length() < 500) {
-            statusView.text = "[ 기타오류! ]"
+            updateStatus("기타오류", isError = true)
             return
         }
 
         isProcessing = true
-        statusView.text = "[ 전송중.. ]"
+        updateStatus("전송중..")
         val baseUrl = getSavedBaseUrl()
         val modelName = getSavedModel()
 
@@ -685,7 +746,7 @@ class MainActivity : Activity() {
                     isProcessing = false
                     if (formattedText.isNotEmpty()) {
                         receivedText = formattedText
-                        statusView.text = "[ 수신 완료! ]"
+                        updateStatus("수신 완료!")
                         if (autoClose) {
                             saveTextAndExit(formattedText)
                         } else {
@@ -693,13 +754,17 @@ class MainActivity : Activity() {
                             resultEdit.visibility = View.VISIBLE
                         }
                     } else {
-                        statusView.text = "[ 전송실패! (빈응답) ]"
+                        updateStatus("전송실패 (빈응답)", isError = true)
                     }
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     isProcessing = false
-                    statusView.text = if (!isNetworkConnected()) "[ 연결확인! ]" else "[ 전송실패! (${e.message}) ]"
+                    if (!isNetworkConnected()) {
+                        updateStatus("연결확인", isError = true)
+                    } else {
+                        updateStatus("전송실패 (${e.message})", isError = true)
+                    }
                 }
             }
         }.start()
@@ -781,7 +846,7 @@ class MainActivity : Activity() {
             val keyword = cleanChars.take(10).ifEmpty { "메모" }
 
             val dateStr = SimpleDateFormat("yyMMdd", Locale.getDefault()).format(Date())
-            val dir = File(Environment.getExternalStorageDirectory(), "VoiceMemo")
+            val dir = File(Environment.getExternalStorageDirectory(), "EinkSTT")
             if (!dir.exists()) dir.mkdirs()
 
             val baseName = "stt" + dateStr + "_" + keyword
@@ -797,12 +862,16 @@ class MainActivity : Activity() {
             Toast.makeText(this, "저장됨: " + targetFile.name, Toast.LENGTH_SHORT).show()
             finish()
         } catch (_: Exception) {
-            statusView.text = "[ 기타오류! ]"
+            updateStatus("기타오류", isError = true)
         }
     }
 
     override fun onBackPressed() {
-        handleManualClose()
+        if (settingsPageLayout.visibility == View.VISIBLE) {
+            closeSettingsPage()
+        } else {
+            handleManualClose()
+        }
     }
 
     override fun onDestroy() {
@@ -812,5 +881,6 @@ class MainActivity : Activity() {
     }
 }
 
+    
 
     
