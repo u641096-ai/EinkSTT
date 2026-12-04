@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -230,12 +231,12 @@ class MainActivity : Activity() {
 
     private fun updateStatus(message: String, isError: Boolean = false) {
         if (isError) {
-            statusView.text = "⚠ ${message}!! ⚠"
-            statusView.setTypeface(null, Typeface.BOLD)
+            statusView.text = "⚠\uFE0E ${message}!! ⚠\uFE0E"
+            statusView.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
             statusView.textSize = 25f
         } else {
             statusView.text = "[ $message ]"
-            statusView.setTypeface(null, Typeface.NORMAL)
+            statusView.setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
             statusView.textSize = 23f
         }
     }
@@ -450,8 +451,7 @@ class MainActivity : Activity() {
 
 
 
-
-                val modelLabel = TextView(this).apply {
+        val modelLabel = TextView(this).apply {
             text = "\n음성인식 모델 선택"
             setTextColor(Color.BLACK)
             textSize = 14f
@@ -674,7 +674,6 @@ class MainActivity : Activity() {
 
 
 
-
     private fun resetAppToInitial() {
         if (isProcessing) {
             Toast.makeText(this, "전송 중에는 초기화할 수 없습니다.", Toast.LENGTH_SHORT).show()
@@ -866,6 +865,16 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_1) {
+            if (settingsPageLayout.visibility != View.VISIBLE) {
+                processAudio(autoClose = true)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onBackPressed() {
         if (settingsPageLayout.visibility == View.VISIBLE) {
             closeSettingsPage()
@@ -882,5 +891,6 @@ class MainActivity : Activity() {
 }
 
     
+        
 
     
