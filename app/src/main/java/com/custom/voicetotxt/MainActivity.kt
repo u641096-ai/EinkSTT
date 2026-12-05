@@ -59,6 +59,9 @@ class MainActivity : Activity() {
     private lateinit var modelView: TextView
     private lateinit var resultEdit: EditText
 
+    private var isCapturingKey = false
+    private var onKeyCaptured: ((Int) -> Unit)? = null
+
     private val handler = Handler(Looper.getMainLooper())
     private val maxRecordMs = 10 * 60 * 1000L
     private val autoTimeoutRunnable = Runnable { processAudio(autoClose = true) }
@@ -115,8 +118,7 @@ class MainActivity : Activity() {
     }
 
 
-
-        private fun refreshMainPageUI() {
+    private fun refreshMainPageUI() {
         val currentText = if (::resultEdit.isInitialized) resultEdit.text.toString() else receivedText
         val isResultVisible = if (::resultEdit.isInitialized) resultEdit.visibility == View.VISIBLE else false
 
@@ -263,7 +265,8 @@ class MainActivity : Activity() {
         return layout
     }
 
-    override fun onResume() {
+
+        override fun onResume() {
         super.onResume()
         modelView.text = "Model: " + getSavedModel()
         resultEdit.textSize = getSavedFontSize()
@@ -311,9 +314,7 @@ class MainActivity : Activity() {
         }
     }
 
-
-
-        private fun getDefaultBaseUrl(): String {
+    private fun getDefaultBaseUrl(): String {
         return StringBuilder()
             .append("https://")
             .append("api.")
@@ -360,6 +361,15 @@ class MainActivity : Activity() {
             .getFloat("button_font_size", 13.5f)
     }
 
+    private fun getSavedAutoSaveKey(): Int {
+        return getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getInt("auto_save_key_code", KeyEvent.KEYCODE_NUMPAD_1)
+    }
+
+    private fun formatKeyName(keyCode: Int): String {
+        return KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")
+    }
+
     private fun formatSizeNumber(value: Float): String {
         return if (value % 1f == 0f) value.toInt().toString() else value.toString()
     }
@@ -388,13 +398,20 @@ class MainActivity : Activity() {
         startRecording()
     }
 
+
+
     private fun closeSettingsPage() {
+        isCapturingKey = false
+        onKeyCaptured = null
         settingsPageLayout.visibility = View.GONE
         mainPageLayout.visibility = View.VISIBLE
     }
 
     private fun openSettingsPage() {
         settingsPageLayout.removeAllViews()
+        isCapturingKey = false
+        onKeyCaptured = null
+
         val uiSize = getSavedButtonFontSize()
         val scale = uiSize / 13.5f
         val strokeWidthPx = max(1, (2f * scale).roundToInt())
@@ -639,6 +656,65 @@ class MainActivity : Activity() {
         val bodySizeRow = createSizeInputRow("2. 본문 글씨 크기", bodySizeInput)
         val buttonSizeRow = createSizeInputRow("3. 버튼/설정 글씨 크기", buttonSizeInput)
 
+
+
+
+
+        var pendingKeyCode = getSavedAutoSaveKey()
+
+        val keyMapRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 20, 0, 6)
+        }
+
+        val keyMapLabel = TextView(this).apply {
+            text = "자동/저장 버튼 매핑 : "
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+        }
+
+        val keyDisplayBorder = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            setStroke(strokeWidthPx, Color.BLACK)
+            cornerRadius = 8f * scale
+        }
+
+        val keyDisplayBox = TextView(this).apply {
+            text = formatKeyName(pendingKeyCode)
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+            gravity = Gravity.CENTER
+            background = keyDisplayBorder
+            setPadding(12, 8, 12, 8)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val captureKeyBtn = createEinkButton("키값받기", uiSize * 0.9f, 16, 8).apply {
+            setOnClickListener {
+                urlInput.clearFocus()
+                keyInput.clearFocus()
+                customModelInput.clearFocus()
+                statusSizeInput.clearFocus()
+                bodySizeInput.clearFocus()
+                buttonSizeInput.clearFocus()
+
+                isCapturingKey = true
+                keyDisplayBox.text = "키를 누르세요..."
+                onKeyCaptured = { code ->
+                    pendingKeyCode = code
+                    keyDisplayBox.text = formatKeyName(code)
+                    isCapturingKey = false
+                    onKeyCaptured = null
+                }
+            }
+        }
+
+        keyMapRow.addView(keyMapLabel)
+        keyMapRow.addView(keyDisplayBox)
+        keyMapRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
+        keyMapRow.addView(captureKeyBtn)
+
         val testResultView = TextView(this).apply {
             text = "▶ 테스트 버튼을 눌러 서버, 키, 모델을 확인하세요."
             setTextColor(Color.BLACK)
@@ -690,6 +766,7 @@ class MainActivity : Activity() {
                 .putFloat("status_font_size", newStatusSize)
                 .putFloat("body_font_size", newBodySize)
                 .putFloat("button_font_size", newButtonSize)
+                .putInt("auto_save_key_code", pendingKeyCode)
                 .apply()
 
             refreshMainPageUI()
@@ -708,6 +785,7 @@ class MainActivity : Activity() {
         container.addView(statusSizeRow)
         container.addView(bodySizeRow)
         container.addView(buttonSizeRow)
+        container.addView(keyMapRow)
         container.addView(testResultView)
         container.addView(verifyBtn)
 
@@ -730,8 +808,7 @@ class MainActivity : Activity() {
 
 
 
-
-        private fun verifyApiKeyAndModel(baseUrl: String, apiKey: String, modelName: String): String {
+    private fun verifyApiKeyAndModel(baseUrl: String, apiKey: String, modelName: String): String {
         return try {
             val url = URL(baseUrl + "models/" + modelName)
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -875,7 +952,8 @@ class MainActivity : Activity() {
 
 
 
-        private fun uploadToWhisperApi(baseUrl: String, file: File, apiKey: String, modelName: String): String {
+    
+    private fun uploadToWhisperApi(baseUrl: String, file: File, apiKey: String, modelName: String): String {
         val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
         val promptText = "안녕하세요. 오늘 할 일을 말씀드리겠습니다. 문장이 끝날 때마다 마침표를 찍어주세요."
         val url = URL(baseUrl + "audio/transcriptions")
@@ -974,11 +1052,20 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_1) {
-            if (settingsPageLayout.visibility != View.VISIBLE) {
-                processAudio(autoClose = true)
+        if (settingsPageLayout.visibility == View.VISIBLE) {
+            if (isCapturingKey && event.action == KeyEvent.ACTION_DOWN) {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    return super.dispatchKeyEvent(event)
+                }
+                onKeyCaptured?.invoke(event.keyCode)
                 return true
             }
+            return super.dispatchKeyEvent(event)
+        }
+
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == getSavedAutoSaveKey()) {
+            processAudio(autoClose = true)
+            return true
         }
         return super.dispatchKeyEvent(event)
     }
@@ -997,3 +1084,9 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 }
+
+    
+        
+    
+
+    
