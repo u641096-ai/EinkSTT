@@ -69,8 +69,7 @@ class MainActivity : Activity() {
     private val netWatchRunnable = object : Runnable {
         override fun run() {
             if (wavRecorder?.isRecording != true && !isProcessing && receivedText.isEmpty()) {
-                checkReadyAndStart()
-                if (wavRecorder?.isRecording != true) {
+                if (!checkReadyState()) {
                     handler.postDelayed(this, 1500)
                 }
             }
@@ -112,11 +111,9 @@ class MainActivity : Activity() {
         if (perms.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             requestPermissions(perms, 100)
         } else {
-            checkReadyAndStart()
-            if (wavRecorder?.isRecording != true) handler.postDelayed(netWatchRunnable, 1500)
+            if (!checkReadyState()) handler.postDelayed(netWatchRunnable, 1500)
         }
     }
-
 
     private fun refreshMainPageUI() {
         val currentText = if (::resultEdit.isInitialized) resultEdit.text.toString() else receivedText
@@ -166,7 +163,7 @@ class MainActivity : Activity() {
                 Gravity.CENTER
             )
             setOnClickListener {
-                if (wavRecorder?.isRecording != true && !isProcessing) checkReadyAndStart()
+                if (wavRecorder?.isRecording != true && !isProcessing) checkReadyState()
             }
         }
         updateStatus(lastStatusMessage, isError = lastStatusIsError)
@@ -235,26 +232,31 @@ class MainActivity : Activity() {
             )
         }
 
-        val gapPx = max(6, (10f * scale).roundToInt())
+        val gapPx = max(4, (7f * scale).roundToInt())
 
-        val autoSaveBtn = createEinkButton("자동/저장", btnSize, 12, 7).apply {
-            setOnClickListener { processAudio(autoClose = true) }
+        val autoBtn = createEinkButton("Auto", btnSize, 9, 7).apply {
+            setOnClickListener { handleAutoButton() }
         }
-        val manualCheckBtn = createEinkButton("수동/확인", btnSize, 12, 7).apply {
+        val recordBtn = createEinkButton("녹음", btnSize, 9, 7).apply {
+            setOnClickListener { handleRecordOnlyButton() }
+        }
+        val sendCheckBtn = createEinkButton("전송/확인", btnSize, 9, 7).apply {
             setOnClickListener { processAudio(autoClose = false) }
         }
-        val manualCloseBtn = createEinkButton("수동/닫기", btnSize, 12, 7).apply {
-            setOnClickListener { handleManualClose() }
+        val saveCloseBtn = createEinkButton("저장/닫기", btnSize, 9, 7).apply {
+            setOnClickListener { handleSaveAndClose() }
         }
-        val resetBtn = createEinkButton("초기화", btnSize, 12, 7).apply {
+        val resetBtn = createEinkButton("초기화", btnSize, 9, 7).apply {
             setOnClickListener { resetAppToInitial() }
         }
 
-        btnRow.addView(autoSaveBtn)
+        btnRow.addView(autoBtn)
         btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
-        btnRow.addView(manualCheckBtn)
+        btnRow.addView(recordBtn)
         btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
-        btnRow.addView(manualCloseBtn)
+        btnRow.addView(sendCheckBtn)
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
+        btnRow.addView(saveCloseBtn)
         btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
         btnRow.addView(resetBtn)
 
@@ -265,8 +267,7 @@ class MainActivity : Activity() {
         return layout
     }
 
-
-        override fun onResume() {
+    override fun onResume() {
         super.onResume()
         modelView.text = "Model: " + getSavedModel()
         resultEdit.textSize = getSavedFontSize()
@@ -290,7 +291,7 @@ class MainActivity : Activity() {
     private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val scale = getSavedButtonFontSize() / 13.5f
         val strokeWidthPx = max(1, (2f * scale).roundToInt())
-        val scaledPadH = max(6, (padH * scale).roundToInt())
+        val scaledPadH = max(5, (padH * scale).roundToInt())
         val scaledPadV = max(4, (padV * scale).roundToInt())
 
         val border = GradientDrawable().apply {
@@ -385,20 +386,62 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun checkReadyAndStart() {
-        if (wavRecorder?.isRecording == true || isProcessing) return
+    private fun checkReadyState(): Boolean {
+        if (wavRecorder?.isRecording == true || isProcessing) return true
         if (!isNetworkConnected()) {
             updateStatus("연결확인", isError = true)
-            return
+            return false
         }
         if (getSavedApiKey().isEmpty()) {
             updateStatus("API 입력 확인", isError = true)
+            return false
+        }
+        updateStatus("준비완료", isError = false)
+        return true
+    }
+
+    private fun handleAutoButton() {
+        if (isProcessing) return
+        if (wavRecorder?.isRecording == true) {
+            processAudio(autoClose = true)
+        } else {
+            if (!checkReadyState()) return
+            receivedText = ""
+            resultEdit.setText("")
+            resultEdit.visibility = View.GONE
+            startRecording()
+        }
+    }
+
+    private fun handleRecordOnlyButton() {
+        if (isProcessing) return
+        if (wavRecorder?.isRecording == true) {
+            Toast.makeText(this, "이미 녹음 중입니다.", Toast.LENGTH_SHORT).show()
             return
         }
+        if (!checkReadyState()) return
+        receivedText = ""
+        resultEdit.setText("")
+        resultEdit.visibility = View.GONE
         startRecording()
     }
 
+    private fun handleSaveAndClose() {
+        if (isProcessing) return
+        val currentBoxText = if (resultEdit.visibility == View.VISIBLE) {
+            resultEdit.text.toString().trim()
+        } else {
+            receivedText.trim()
+        }
 
+        if (currentBoxText.isNotEmpty()) {
+            saveTextAndExit(currentBoxText)
+        } else if (wavRecorder?.isRecording == true) {
+            processAudio(autoClose = true)
+        } else {
+            Toast.makeText(this, "저장할 텍스트가 없습니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private fun closeSettingsPage() {
         isCapturingKey = false
@@ -533,10 +576,7 @@ class MainActivity : Activity() {
         keyRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
         keyRow.addView(toggleKeyBtn)
 
-
-
-
-                val modelLabel = TextView(this).apply {
+        val modelLabel = TextView(this).apply {
             text = "\n음성인식 모델 선택"
             setTextColor(Color.BLACK)
             textSize = uiSize
@@ -581,10 +621,42 @@ class MainActivity : Activity() {
             }
         }
 
+        val testResultView = TextView(this).apply {
+            text = "▶ 테스트 버튼을 눌러 서버, 키, 모델을 확인하세요."
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+            setPadding(0, 14, 0, 10)
+        }
+
+        val verifyBtn = createEinkButton("연결 및 모델 테스트", uiSize, 22, 12).apply {
+            setOnClickListener {
+                val testUrl = normalizeBaseUrl(urlInput.text.toString())
+                val testKey = keyInput.text.toString().replace(Regex("\\s+"), "")
+                val testModel = when (radioGroup.checkedRadioButtonId) {
+                    rbTurbo.id -> "whisper-large-v3-turbo"
+                    rbLarge.id -> "whisper-large-v3"
+                    else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
+                }
+                if (!isNetworkConnected()) {
+                    testResultView.text = "▶ 결과: 인터넷 연결이 끊겨 있습니다."
+                    return@setOnClickListener
+                }
+                if (testKey.isEmpty()) {
+                    testResultView.text = "▶ 결과: API Key를 먼저 입력하세요."
+                    return@setOnClickListener
+                }
+                testResultView.text = "▶ 확인중... ($testModel)"
+                Thread {
+                    val res = verifyApiKeyAndModel(testUrl, testKey, testModel)
+                    runOnUiThread { testResultView.text = res }
+                }.start()
+            }
+        }
+
         val sizeHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 20, 0, 6)
+            setPadding(0, 24, 0, 6)
         }
 
         val sizeSectionLabel = TextView(this).apply {
@@ -656,10 +728,6 @@ class MainActivity : Activity() {
         val bodySizeRow = createSizeInputRow("2. 본문 글씨 크기", bodySizeInput)
         val buttonSizeRow = createSizeInputRow("3. 버튼/설정 글씨 크기", buttonSizeInput)
 
-
-
-
-
         var pendingKeyCode = getSavedAutoSaveKey()
 
         val keyMapRow = LinearLayout(this).apply {
@@ -669,7 +737,7 @@ class MainActivity : Activity() {
         }
 
         val keyMapLabel = TextView(this).apply {
-            text = "자동/저장 버튼 매핑 : "
+            text = "Auto 버튼 매핑 : "
             setTextColor(Color.BLACK)
             textSize = uiSize
         }
@@ -715,38 +783,6 @@ class MainActivity : Activity() {
         keyMapRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
         keyMapRow.addView(captureKeyBtn)
 
-        val testResultView = TextView(this).apply {
-            text = "▶ 테스트 버튼을 눌러 서버, 키, 모델을 확인하세요."
-            setTextColor(Color.BLACK)
-            textSize = uiSize
-            setPadding(0, 18, 0, 12)
-        }
-
-        val verifyBtn = createEinkButton("연결 및 모델 테스트", uiSize, 22, 12).apply {
-            setOnClickListener {
-                val testUrl = normalizeBaseUrl(urlInput.text.toString())
-                val testKey = keyInput.text.toString().replace(Regex("\\s+"), "")
-                val testModel = when (radioGroup.checkedRadioButtonId) {
-                    rbTurbo.id -> "whisper-large-v3-turbo"
-                    rbLarge.id -> "whisper-large-v3"
-                    else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
-                }
-                if (!isNetworkConnected()) {
-                    testResultView.text = "▶ 결과: 인터넷 연결이 끊겨 있습니다."
-                    return@setOnClickListener
-                }
-                if (testKey.isEmpty()) {
-                    testResultView.text = "▶ 결과: API Key를 먼저 입력하세요."
-                    return@setOnClickListener
-                }
-                testResultView.text = "▶ 확인중... ($testModel)"
-                Thread {
-                    val res = verifyApiKeyAndModel(testUrl, testKey, testModel)
-                    runOnUiThread { testResultView.text = res }
-                }.start()
-            }
-        }
-
         savePageBtn.setOnClickListener {
             val newUrl = normalizeBaseUrl(urlInput.text.toString())
             val newKey = keyInput.text.toString().replace(Regex("\\s+"), "")
@@ -771,7 +807,9 @@ class MainActivity : Activity() {
 
             refreshMainPageUI()
             closeSettingsPage()
-            checkReadyAndStart()
+            if (wavRecorder?.isRecording != true && !isProcessing && receivedText.isEmpty()) {
+                checkReadyState()
+            }
         }
 
         container.addView(urlLabel)
@@ -781,13 +819,13 @@ class MainActivity : Activity() {
         container.addView(modelLabel)
         container.addView(radioGroup)
         container.addView(customModelInput)
+        container.addView(testResultView)
+        container.addView(verifyBtn)
         container.addView(sizeHeaderRow)
         container.addView(statusSizeRow)
         container.addView(bodySizeRow)
         container.addView(buttonSizeRow)
         container.addView(keyMapRow)
-        container.addView(testResultView)
-        container.addView(verifyBtn)
 
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -805,8 +843,6 @@ class MainActivity : Activity() {
         mainPageLayout.visibility = View.GONE
         settingsPageLayout.visibility = View.VISIBLE
     }
-
-
 
     private fun verifyApiKeyAndModel(baseUrl: String, apiKey: String, modelName: String): String {
         return try {
@@ -831,8 +867,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            checkReadyAndStart()
-            if (wavRecorder?.isRecording != true) handler.postDelayed(netWatchRunnable, 1500)
+            if (!checkReadyState()) handler.postDelayed(netWatchRunnable, 1500)
         } else {
             updateStatus("기타오류", isError = true)
         }
@@ -871,12 +906,10 @@ class MainActivity : Activity() {
         receivedText = ""
         resultEdit.setText("")
         resultEdit.visibility = View.GONE
-        updateStatus("연결확인", isError = true)
         modelView.text = "Model: " + getSavedModel()
         resultEdit.textSize = getSavedFontSize()
 
-        checkReadyAndStart()
-        if (wavRecorder?.isRecording != true) {
+        if (!checkReadyState()) {
             handler.postDelayed(netWatchRunnable, 1500)
         }
         Toast.makeText(this, "초기화됨", Toast.LENGTH_SHORT).show()
@@ -897,6 +930,7 @@ class MainActivity : Activity() {
         if (wavRecorder?.isRecording == true) {
             handler.removeCallbacks(autoTimeoutRunnable)
             wavRecorder?.stop()
+            wavRecorder = null
         } else if (receivedText.isNotEmpty()) {
             if (autoClose) {
                 val edited = if (resultEdit.visibility == View.VISIBLE) resultEdit.text.toString().trim() else receivedText
@@ -907,7 +941,7 @@ class MainActivity : Activity() {
 
         val file = audioFile
         if (file == null || !file.exists() || file.length() < 500) {
-            updateStatus("기타오류", isError = true)
+            updateStatus("녹음파일 없음", isError = true)
             return
         }
 
@@ -924,12 +958,13 @@ class MainActivity : Activity() {
                     isProcessing = false
                     if (formattedText.isNotEmpty()) {
                         receivedText = formattedText
+                        resultEdit.setText(formattedText)
+                        resultEdit.visibility = View.VISIBLE
                         updateStatus("수신 완료!")
                         if (autoClose) {
-                            saveTextAndExit(formattedText)
-                        } else {
-                            resultEdit.setText(formattedText)
-                            resultEdit.visibility = View.VISIBLE
+                            handler.postDelayed({
+                                saveTextAndExit(formattedText)
+                            }, 600)
                         }
                     } else {
                         updateStatus("내용없음", isError = true)
@@ -948,11 +983,6 @@ class MainActivity : Activity() {
         }.start()
     }
 
-
-
-
-
-    
     private fun uploadToWhisperApi(baseUrl: String, file: File, apiKey: String, modelName: String): String {
         val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
         val promptText = "안녕하세요. 오늘 할 일을 말씀드리겠습니다. 문장이 끝날 때마다 마침표를 찍어주세요."
@@ -1011,16 +1041,6 @@ class MainActivity : Activity() {
         return raw.replace(Regex("([.!?])\\s+"), "$1  ").trim()
     }
 
-    private fun handleManualClose() {
-        if (isProcessing) return
-        if (receivedText.isNotEmpty()) {
-            val edited = if (resultEdit.visibility == View.VISIBLE) resultEdit.text.toString().trim() else receivedText
-            saveTextAndExit(edited.ifEmpty { receivedText })
-        } else {
-            processAudio(autoClose = true)
-        }
-    }
-
     private fun saveTextAndExit(text: String) {
         try {
             val firstTwoWords = text.trim()
@@ -1064,7 +1084,7 @@ class MainActivity : Activity() {
         }
 
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == getSavedAutoSaveKey()) {
-            processAudio(autoClose = true)
+            handleAutoButton()
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -1074,7 +1094,7 @@ class MainActivity : Activity() {
         if (settingsPageLayout.visibility == View.VISIBLE) {
             closeSettingsPage()
         } else {
-            handleManualClose()
+            super.onBackPressed()
         }
     }
 
@@ -1084,9 +1104,3 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 }
-
-    
-        
-    
-
-    
