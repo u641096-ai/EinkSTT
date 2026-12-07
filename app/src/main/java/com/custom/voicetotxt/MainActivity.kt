@@ -250,12 +250,12 @@ class MainActivity : Activity() {
             setSingleLine(true)
             setOnClickListener { handleRecordOnlyButton() }
         }
-        val sendCheckBtn = createEinkButton("➤|✓", btnSize, 4, 7).apply {
+        val sendCheckBtn = createEinkButton("➤ | ✓", btnSize, 4, 7).apply {
             layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { processAudio(autoClose = false) }
         }
-        val saveCloseBtn = createEinkButton("↓|×", btnSize, 4, 7).apply {
+        val saveCloseBtn = createEinkButton("↓| X", btnSize, 4, 7).apply {
             layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { handleSaveAndClose() }
