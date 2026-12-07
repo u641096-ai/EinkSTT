@@ -245,22 +245,22 @@ class MainActivity : Activity() {
             setSingleLine(true)
             setOnClickListener { handleAutoButton() }
         }
-        val recordBtn = createEinkButton("녹음", btnSize, 4, 7).apply {
+        val recordBtn = createEinkButton("◉", btnSize, 4, 7).apply {
             layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { handleRecordOnlyButton() }
         }
-        val sendCheckBtn = createEinkButton("전송/확인", btnSize, 4, 7).apply {
+        val sendCheckBtn = createEinkButton("➤|✓", btnSize, 4, 7).apply {
             layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { processAudio(autoClose = false) }
         }
-        val saveCloseBtn = createEinkButton("저장/닫기", btnSize, 4, 7).apply {
+        val saveCloseBtn = createEinkButton("↓|×", btnSize, 4, 7).apply {
             layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { handleSaveAndClose() }
         }
-        val resetBtn = createEinkButton("초기화", btnSize, 4, 7).apply {
+        val resetBtn = createEinkButton("⌫", btnSize, 4, 7).apply {
             layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { resetAppToInitial() }
