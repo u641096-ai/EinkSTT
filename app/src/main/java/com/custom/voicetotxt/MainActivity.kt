@@ -222,7 +222,7 @@ class MainActivity : Activity() {
 
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
             isFocusable = false
             defaultFocusHighlightEnabled = false
             setBackgroundColor(Color.WHITE)
@@ -232,21 +232,36 @@ class MainActivity : Activity() {
             )
         }
 
-        val gapPx = max(4, (7f * scale).roundToInt())
+        val gapPx = max(6, (8f * scale).roundToInt())
+        val equalBtnParams = LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        )
 
-        val autoBtn = createEinkButton("Auto", btnSize, 9, 7).apply {
+        val autoBtn = createEinkButton("Auto", btnSize, 4, 8).apply {
+            layoutParams = equalBtnParams
+            setSingleLine(true)
             setOnClickListener { handleAutoButton() }
         }
-        val recordBtn = createEinkButton("녹음", btnSize, 9, 7).apply {
+        val recordBtn = createEinkButton("녹음", btnSize, 4, 8).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setSingleLine(true)
             setOnClickListener { handleRecordOnlyButton() }
         }
-        val sendCheckBtn = createEinkButton("전송/확인", btnSize, 9, 7).apply {
+        val sendCheckBtn = createEinkButton("전송/확인", btnSize, 4, 8).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setSingleLine(true)
             setOnClickListener { processAudio(autoClose = false) }
         }
-        val saveCloseBtn = createEinkButton("저장/닫기", btnSize, 9, 7).apply {
+        val saveCloseBtn = createEinkButton("저장/닫기", btnSize, 4, 8).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setSingleLine(true)
             setOnClickListener { handleSaveAndClose() }
         }
-        val resetBtn = createEinkButton("초기화", btnSize, 9, 7).apply {
+        val resetBtn = createEinkButton("초기화", btnSize, 4, 8).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setSingleLine(true)
             setOnClickListener { resetAppToInitial() }
         }
 
@@ -291,7 +306,7 @@ class MainActivity : Activity() {
     private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val scale = getSavedButtonFontSize() / 13.5f
         val strokeWidthPx = max(1, (2f * scale).roundToInt())
-        val scaledPadH = max(5, (padH * scale).roundToInt())
+        val scaledPadH = max(4, (padH * scale).roundToInt())
         val scaledPadV = max(4, (padV * scale).roundToInt())
 
         val border = GradientDrawable().apply {
@@ -436,10 +451,15 @@ class MainActivity : Activity() {
 
         if (currentBoxText.isNotEmpty()) {
             saveTextAndExit(currentBoxText)
-        } else if (wavRecorder?.isRecording == true) {
-            processAudio(autoClose = true)
         } else {
-            Toast.makeText(this, "저장할 텍스트가 없습니다.", Toast.LENGTH_SHORT).show()
+            handler.removeCallbacksAndMessages(null)
+            if (wavRecorder?.isRecording == true) {
+                wavRecorder?.stop()
+            }
+            wavRecorder = null
+            audioFile?.delete()
+            audioFile = null
+            finishAndRemoveTask()
         }
     }
 
