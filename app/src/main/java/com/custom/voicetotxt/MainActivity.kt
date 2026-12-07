@@ -146,10 +146,11 @@ class MainActivity : Activity() {
         val topBar = FrameLayout(this).apply {
             isFocusable = false
             defaultFocusHighlightEnabled = false
+            setPadding(22, 0, 22, 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(22, 6, 22, 8) }
+            ).apply { setMargins(0, 6, 0, 8) }
         }
 
         statusView = TextView(this).apply {
@@ -233,14 +234,10 @@ class MainActivity : Activity() {
             )
         }
 
-        val gapPx = max(4, (7f * scale).roundToInt())
+        val gapPx = max(4, (6f * scale).roundToInt())
 
         fun equalBtnParams(): LinearLayout.LayoutParams {
-            return LinearLayout.LayoutParams(
-                0,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
-            )
+            return LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
         val autoBtn = createEinkButton("Auto", btnSize, 4, 7).apply {
@@ -297,7 +294,7 @@ class MainActivity : Activity() {
         lastStatusIsError = isError
         val baseStatusSize = getSavedStatusFontSize()
         if (isError) {
-            statusView.text = "⚠︎ ${message}!! ⚠︎"
+            statusView.text = "⚠\uFE0E ${message}!! ⚠\uFE0E"
             statusView.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
             statusView.textSize = baseStatusSize + 2f
         } else {
@@ -346,7 +343,7 @@ class MainActivity : Activity() {
     }
 
     private fun normalizeBaseUrl(rawUrl: String): String {
-        val trimmed = rawUrl.replace(Regex("\s+"), "").ifEmpty { getDefaultBaseUrl() }
+        val trimmed = rawUrl.replace(Regex("\\s+"), "").ifEmpty { getDefaultBaseUrl() }
         return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
     }
 
@@ -358,7 +355,7 @@ class MainActivity : Activity() {
 
     private fun getSavedApiKey(): String {
         return (getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
-            .getString("groq_api_key", "") ?: "").replace(Regex("\s+"), "")
+            .getString("groq_api_key", "") ?: "").replace(Regex("\\s+"), "")
     }
 
     private fun getSavedModel(): String {
@@ -566,8 +563,7 @@ class MainActivity : Activity() {
         urlRow.addView(resetUrlBtn)
 
         val keyLabel = TextView(this).apply {
-            text = "
-API Key (1회 저장 시 영구 유지)"
+            text = "\nAPI Key (1회 저장 시 영구 유지)"
             setTextColor(Color.BLACK)
             textSize = uiSize
         }
@@ -601,8 +597,7 @@ API Key (1회 저장 시 영구 유지)"
         keyRow.addView(toggleKeyBtn)
 
         val modelLabel = TextView(this).apply {
-            text = "
-음성인식 모델 선택"
+            text = "\n음성인식 모델 선택"
             setTextColor(Color.BLACK)
             textSize = uiSize
         }
@@ -650,13 +645,13 @@ API Key (1회 저장 시 영구 유지)"
             text = "▶ 테스트 버튼을 눌러 서버, 키, 모델을 확인하세요."
             setTextColor(Color.BLACK)
             textSize = uiSize
-            setPadding(0, 16, 0, 12)
+            setPadding(0, 18, 0, 12)
         }
 
         val verifyBtn = createEinkButton("연결 및 모델 테스트", uiSize, 22, 12).apply {
             setOnClickListener {
                 val testUrl = normalizeBaseUrl(urlInput.text.toString())
-                val testKey = keyInput.text.toString().replace(Regex("\s+"), "")
+                val testKey = keyInput.text.toString().replace(Regex("\\s+"), "")
                 val testModel = when (radioGroup.checkedRadioButtonId) {
                     rbTurbo.id -> "whisper-large-v3-turbo"
                     rbLarge.id -> "whisper-large-v3"
@@ -681,7 +676,7 @@ API Key (1회 저장 시 영구 유지)"
         val sizeHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 24, 0, 6)
+            setPadding(0, 20, 0, 6)
         }
 
         val sizeSectionLabel = TextView(this).apply {
@@ -810,7 +805,7 @@ API Key (1회 저장 시 영구 유지)"
 
         savePageBtn.setOnClickListener {
             val newUrl = normalizeBaseUrl(urlInput.text.toString())
-            val newKey = keyInput.text.toString().replace(Regex("\s+"), "")
+            val newKey = keyInput.text.toString().replace(Regex("\\s+"), "")
             val newModel = when (radioGroup.checkedRadioButtonId) {
                 rbTurbo.id -> "whisper-large-v3-turbo"
                 rbLarge.id -> "whisper-large-v3"
