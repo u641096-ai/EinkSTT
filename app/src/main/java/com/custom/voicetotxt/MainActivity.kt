@@ -170,7 +170,7 @@ class MainActivity : Activity() {
         }
         updateStatus(lastStatusMessage, isError = lastStatusIsError)
 
-        val settingBtn = createEinkButton("설정", btnSize * 0.96f, 18, 9).apply {
+        val settingBtn = createEinkButton("☰", btnSize * 0.96f, 18, 9).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
