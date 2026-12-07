@@ -133,13 +133,14 @@ class MainActivity : Activity() {
         val btnSize = getSavedButtonFontSize()
         val scale = btnSize / 13.5f
         val strokeWidthPx = max(1, (2f * scale).roundToInt())
+        val outerMarginPx = 10
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             isFocusable = false
             defaultFocusHighlightEnabled = false
             setBackgroundColor(Color.WHITE)
-            setPadding(32, 28, 32, 28)
+            setPadding(outerMarginPx, 28, outerMarginPx, outerMarginPx)
         }
 
         val topBar = FrameLayout(this).apply {
@@ -148,7 +149,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 6, 0, 8) }
+            ).apply { setMargins(22, 6, 22, 8) }
         }
 
         statusView = TextView(this).apply {
@@ -188,7 +189,7 @@ class MainActivity : Activity() {
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 18)
+            setPadding(22, 0, 22, 18)
         }
 
         val boxBorder = GradientDrawable().apply {
@@ -206,7 +207,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
-            ).apply { setMargins(0, 0, 0, 20) }
+            ).apply { setMargins(0, 0, 0, outerMarginPx) }
         }
 
         resultEdit = EditText(this).apply {
@@ -222,7 +223,7 @@ class MainActivity : Activity() {
 
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
             isFocusable = false
             defaultFocusHighlightEnabled = false
             setBackgroundColor(Color.WHITE)
@@ -232,35 +233,38 @@ class MainActivity : Activity() {
             )
         }
 
-        val gapPx = max(6, (8f * scale).roundToInt())
-        val equalBtnParams = LinearLayout.LayoutParams(
-            0,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            1f
-        )
+        val gapPx = max(4, (7f * scale).roundToInt())
 
-        val autoBtn = createEinkButton("Auto", btnSize, 4, 8).apply {
-            layoutParams = equalBtnParams
+        fun equalBtnParams(): LinearLayout.LayoutParams {
+            return LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+        }
+
+        val autoBtn = createEinkButton("Auto", btnSize, 4, 7).apply {
+            layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { handleAutoButton() }
         }
-        val recordBtn = createEinkButton("녹음", btnSize, 4, 8).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val recordBtn = createEinkButton("녹음", btnSize, 4, 7).apply {
+            layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { handleRecordOnlyButton() }
         }
-        val sendCheckBtn = createEinkButton("전송/확인", btnSize, 4, 8).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val sendCheckBtn = createEinkButton("전송/확인", btnSize, 4, 7).apply {
+            layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { processAudio(autoClose = false) }
         }
-        val saveCloseBtn = createEinkButton("저장/닫기", btnSize, 4, 8).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val saveCloseBtn = createEinkButton("저장/닫기", btnSize, 4, 7).apply {
+            layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { handleSaveAndClose() }
         }
-        val resetBtn = createEinkButton("초기화", btnSize, 4, 8).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val resetBtn = createEinkButton("초기화", btnSize, 4, 7).apply {
+            layoutParams = equalBtnParams()
             setSingleLine(true)
             setOnClickListener { resetAppToInitial() }
         }
@@ -293,7 +297,7 @@ class MainActivity : Activity() {
         lastStatusIsError = isError
         val baseStatusSize = getSavedStatusFontSize()
         if (isError) {
-            statusView.text = "⚠\uFE0E ${message}!! ⚠\uFE0E"
+            statusView.text = "⚠︎ ${message}!! ⚠︎"
             statusView.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
             statusView.textSize = baseStatusSize + 2f
         } else {
@@ -306,7 +310,7 @@ class MainActivity : Activity() {
     private fun createEinkButton(label: String, size: Float, padH: Int, padV: Int): Button {
         val scale = getSavedButtonFontSize() / 13.5f
         val strokeWidthPx = max(1, (2f * scale).roundToInt())
-        val scaledPadH = max(4, (padH * scale).roundToInt())
+        val scaledPadH = max(2, (padH * scale).roundToInt())
         val scaledPadV = max(4, (padV * scale).roundToInt())
 
         val border = GradientDrawable().apply {
@@ -342,7 +346,7 @@ class MainActivity : Activity() {
     }
 
     private fun normalizeBaseUrl(rawUrl: String): String {
-        val trimmed = rawUrl.replace(Regex("\\s+"), "").ifEmpty { getDefaultBaseUrl() }
+        val trimmed = rawUrl.replace(Regex("\s+"), "").ifEmpty { getDefaultBaseUrl() }
         return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
     }
 
@@ -354,7 +358,7 @@ class MainActivity : Activity() {
 
     private fun getSavedApiKey(): String {
         return (getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
-            .getString("groq_api_key", "") ?: "").replace(Regex("\\s+"), "")
+            .getString("groq_api_key", "") ?: "").replace(Regex("\s+"), "")
     }
 
     private fun getSavedModel(): String {
@@ -455,10 +459,9 @@ class MainActivity : Activity() {
             handler.removeCallbacksAndMessages(null)
             if (wavRecorder?.isRecording == true) {
                 wavRecorder?.stop()
+                wavRecorder = null
             }
-            wavRecorder = null
             audioFile?.delete()
-            audioFile = null
             finishAndRemoveTask()
         }
     }
@@ -563,7 +566,8 @@ class MainActivity : Activity() {
         urlRow.addView(resetUrlBtn)
 
         val keyLabel = TextView(this).apply {
-            text = "\nAPI Key (1회 저장 시 영구 유지)"
+            text = "
+API Key (1회 저장 시 영구 유지)"
             setTextColor(Color.BLACK)
             textSize = uiSize
         }
@@ -597,7 +601,8 @@ class MainActivity : Activity() {
         keyRow.addView(toggleKeyBtn)
 
         val modelLabel = TextView(this).apply {
-            text = "\n음성인식 모델 선택"
+            text = "
+음성인식 모델 선택"
             setTextColor(Color.BLACK)
             textSize = uiSize
         }
@@ -645,13 +650,13 @@ class MainActivity : Activity() {
             text = "▶ 테스트 버튼을 눌러 서버, 키, 모델을 확인하세요."
             setTextColor(Color.BLACK)
             textSize = uiSize
-            setPadding(0, 14, 0, 10)
+            setPadding(0, 16, 0, 12)
         }
 
         val verifyBtn = createEinkButton("연결 및 모델 테스트", uiSize, 22, 12).apply {
             setOnClickListener {
                 val testUrl = normalizeBaseUrl(urlInput.text.toString())
-                val testKey = keyInput.text.toString().replace(Regex("\\s+"), "")
+                val testKey = keyInput.text.toString().replace(Regex("\s+"), "")
                 val testModel = when (radioGroup.checkedRadioButtonId) {
                     rbTurbo.id -> "whisper-large-v3-turbo"
                     rbLarge.id -> "whisper-large-v3"
@@ -805,7 +810,7 @@ class MainActivity : Activity() {
 
         savePageBtn.setOnClickListener {
             val newUrl = normalizeBaseUrl(urlInput.text.toString())
-            val newKey = keyInput.text.toString().replace(Regex("\\s+"), "")
+            val newKey = keyInput.text.toString().replace(Regex("\s+"), "")
             val newModel = when (radioGroup.checkedRadioButtonId) {
                 rbTurbo.id -> "whisper-large-v3-turbo"
                 rbLarge.id -> "whisper-large-v3"
