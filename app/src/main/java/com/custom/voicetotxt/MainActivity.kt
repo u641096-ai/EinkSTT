@@ -46,6 +46,7 @@ class MainActivity : Activity() {
     private var wavRecorder: WavRecorder? = null
     private var audioFile: File? = null
     private var isProcessing = false
+    private var isStartupCheckInProgress = false
     private var receivedText = ""
 
     private var lastStatusMessage = "연결확인"
@@ -68,10 +69,8 @@ class MainActivity : Activity() {
 
     private val netWatchRunnable = object : Runnable {
         override fun run() {
-            if (wavRecorder?.isRecording != true && !isProcessing && receivedText.isEmpty()) {
-                if (!checkReadyState()) {
-                    handler.postDelayed(this, 1500)
-                }
+            if (wavRecorder?.isRecording != true && !isProcessing) {
+                attemptStartWhenReady()
             }
         }
     }
@@ -111,7 +110,7 @@ class MainActivity : Activity() {
         if (perms.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             requestPermissions(perms, 100)
         } else {
-            if (!checkReadyState()) handler.postDelayed(netWatchRunnable, 1500)
+            startInitialRecording()
         }
     }
 
@@ -404,28 +403,23 @@ class MainActivity : Activity() {
 
     private fun checkReadyState(): Boolean {
         if (wavRecorder?.isRecording == true || isProcessing) return true
-        if (!isNetworkConnected()) {
-            updateStatus("연결확인", isError = true)
-            return false
-        }
-        if (getSavedApiKey().isEmpty()) {
-            updateStatus("API 입력 확인", isError = true)
+        if (!isNetworkConnected() || getSavedApiKey().isEmpty()) {
+            updateStatus("연결상태확인", isError = true)
             return false
         }
         updateStatus("준비완료", isError = false)
         return true
     }
 
+    // 앱 시작 시 자동 녹음되므로 Auto 버튼은 녹음 시작이 아니라
+    // 현재 녹음을 끝내고 STT 처리/저장/종료하는 버튼으로 동작한다.
     private fun handleAutoButton() {
         if (isProcessing) return
-        if (wavRecorder?.isRecording == true) {
+
+        if (wavRecorder?.isRecording == true || (audioFile?.exists() == true)) {
             processAudio(autoClose = true)
         } else {
-            if (!checkReadyState()) return
-            receivedText = ""
-            resultEdit.setText("")
-            resultEdit.visibility = View.GONE
-            startRecording()
+            updateStatus("녹음파일 없음", isError = true)
         }
     }
 
@@ -444,10 +438,12 @@ class MainActivity : Activity() {
 
     private fun handleSaveAndClose() {
         if (isProcessing) return
+        // 이 버튼은 중앙 입력 상자의 내용만 저장한다.
+        // STT 내부 수신값(receivedText)은 중앙 상자에 표시되지 않았다면 저장 대상으로 보지 않는다.
         val currentBoxText = if (resultEdit.visibility == View.VISIBLE) {
             resultEdit.text.toString().trim()
         } else {
-            receivedText.trim()
+            ""
         }
 
         if (currentBoxText.isNotEmpty()) {
@@ -827,8 +823,8 @@ class MainActivity : Activity() {
 
             refreshMainPageUI()
             closeSettingsPage()
-            if (wavRecorder?.isRecording != true && !isProcessing && receivedText.isEmpty()) {
-                checkReadyState()
+            if (wavRecorder?.isRecording != true && !isProcessing) {
+                startInitialRecording()
             }
         }
 
@@ -886,11 +882,58 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            if (!checkReadyState()) handler.postDelayed(netWatchRunnable, 1500)
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startInitialRecording()
         } else {
-            updateStatus("기타오류", isError = true)
+            updateStatus("연결상태확인", isError = true)
+            handler.removeCallbacks(netWatchRunnable)
+            handler.postDelayed(netWatchRunnable, 3000)
         }
+    }
+
+    private fun startInitialRecording() {
+        if (wavRecorder?.isRecording == true || isProcessing) return
+        handler.removeCallbacks(netWatchRunnable)
+        attemptStartWhenReady()
+    }
+
+    // 앱 시작 시 연결 상태를 먼저 확인한다. 모든 조건이 정상일 때만 자동 녹음을 시작한다.
+    // 실패한 경우에는 동일한 안내 문구만 표시하고 일정 간격으로 재확인한다.
+    private fun attemptStartWhenReady() {
+        if (wavRecorder?.isRecording == true || isProcessing || isStartupCheckInProgress) return
+
+        val hasRecordPermission = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val apiKey = getSavedApiKey()
+        if (!hasRecordPermission || !isNetworkConnected() || apiKey.isEmpty()) {
+            updateStatus("연결상태확인", isError = true)
+            handler.removeCallbacks(netWatchRunnable)
+            handler.postDelayed(netWatchRunnable, 3000)
+            return
+        }
+
+        isStartupCheckInProgress = true
+        updateStatus("연결상태확인", isError = true)
+        val baseUrl = getSavedBaseUrl()
+        val modelName = getSavedModel()
+
+        Thread {
+            val result = verifyApiKeyAndModel(baseUrl, apiKey, modelName)
+            runOnUiThread {
+                isStartupCheckInProgress = false
+                if (wavRecorder?.isRecording == true || isProcessing || isFinishing) return@runOnUiThread
+
+                if (result.startsWith("▶ 사용 가능!")) {
+                    handler.removeCallbacks(netWatchRunnable)
+                    updateStatus("준비완료", isError = false)
+                    startRecording()
+                } else {
+                    updateStatus("연결상태확인", isError = true)
+                    handler.removeCallbacks(netWatchRunnable)
+                    handler.postDelayed(netWatchRunnable, 5000)
+                }
+            }
+        }.start()
     }
 
     private fun startRecording() {
@@ -904,64 +947,61 @@ class MainActivity : Activity() {
             handler.removeCallbacks(autoTimeoutRunnable)
             handler.postDelayed(autoTimeoutRunnable, maxRecordMs)
         } else {
-            updateStatus("기타오류", isError = true)
+            updateStatus("연결상태확인", isError = true)
+            handler.removeCallbacks(netWatchRunnable)
+            handler.postDelayed(netWatchRunnable, 3000)
         }
     }
 
     private fun resetAppToInitial() {
         if (isProcessing) {
-            Toast.makeText(this, "전송 중에는 초기화할 수 없습니다.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "전송 중에는 지울 수 없습니다.", Toast.LENGTH_SHORT).show()
             return
         }
-        handler.removeCallbacks(autoTimeoutRunnable)
-        handler.removeCallbacks(netWatchRunnable)
 
-        if (wavRecorder?.isRecording == true) {
-            wavRecorder?.stop()
-        }
-        wavRecorder = null
-        audioFile?.delete()
-        audioFile = null
-
+        // 녹음/파일/설정은 건드리지 않고 중앙 텍스트만 비운다.
         receivedText = ""
         resultEdit.setText("")
         resultEdit.visibility = View.GONE
-        modelView.text = "Model: " + getSavedModel()
-        resultEdit.textSize = getSavedFontSize()
 
-        if (!checkReadyState()) {
-            handler.postDelayed(netWatchRunnable, 1500)
+        if (wavRecorder?.isRecording == true) {
+            updateStatus("녹음중..")
+        } else {
+            updateStatus("준비완료")
         }
-        Toast.makeText(this, "초기화됨", Toast.LENGTH_SHORT).show()
     }
 
     private fun processAudio(autoClose: Boolean) {
         if (isProcessing) return
-        if (!isNetworkConnected()) {
-            updateStatus("연결확인", isError = true)
-            return
-        }
-        val apiKey = getSavedApiKey()
-        if (apiKey.isEmpty()) {
-            updateStatus("API 입력 확인", isError = true)
-            return
-        }
 
+        // 먼저 녹음을 종료한다. 네트워크/API 오류가 있어도 녹음이 계속 켜져 있지 않으며,
+        // 생성된 파일은 남겨 두어 Auto 버튼을 다시 눌러 재전송할 수 있다.
         if (wavRecorder?.isRecording == true) {
             handler.removeCallbacks(autoTimeoutRunnable)
             wavRecorder?.stop()
             wavRecorder = null
-        } else if (receivedText.isNotEmpty()) {
-            if (autoClose) {
-                val edited = if (resultEdit.visibility == View.VISIBLE) resultEdit.text.toString().trim() else receivedText
-                saveTextAndExit(edited.ifEmpty { receivedText })
-            }
+        }
+
+        // 이미 STT 결과가 있는 상태에서 Auto 처리 요청이 다시 들어오면 저장 후 종료한다.
+        if (receivedText.isNotEmpty() && autoClose) {
+            saveTextAndExit(receivedText)
             return
         }
 
         val file = audioFile
         if (file == null || !file.exists() || file.length() < 500) {
             updateStatus("녹음파일 없음", isError = true)
+            return
+        }
+
+        if (!isNetworkConnected()) {
+            updateStatus("연결확인", isError = true)
+            return
+        }
+
+        val apiKey = getSavedApiKey()
+        if (apiKey.isEmpty()) {
+            updateStatus("API 입력 확인", isError = true)
             return
         }
 
@@ -978,13 +1018,16 @@ class MainActivity : Activity() {
                     isProcessing = false
                     if (formattedText.isNotEmpty()) {
                         receivedText = formattedText
-                        resultEdit.setText(formattedText)
-                        resultEdit.visibility = View.VISIBLE
-                        updateStatus("수신 완료!")
+
                         if (autoClose) {
-                            handler.postDelayed({
-                                saveTextAndExit(formattedText)
-                            }, 600)
+                            // 자동 처리에서는 수신 텍스트를 중앙 박스에 표시하지 않는다.
+                            resultEdit.setText("")
+                            resultEdit.visibility = View.GONE
+                            saveTextAndExit(formattedText)
+                        } else {
+                            resultEdit.setText(formattedText)
+                            resultEdit.visibility = View.VISIBLE
+                            updateStatus("수신 완료!")
                         }
                     } else {
                         updateStatus("내용없음", isError = true)
