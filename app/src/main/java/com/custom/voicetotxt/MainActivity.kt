@@ -192,22 +192,33 @@ class MainActivity : Activity() {
             setPadding(22, 0, 22, 18)
         }
 
-        val boxBorder = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            setStroke(strokeWidthPx, Color.BLACK)
-            cornerRadius = 16f * scale
+        // 가운데 텍스트 영역: 상자 테두리 없이 위/아래 경계선만 사용
+        val topDivider = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                strokeWidthPx
+            )
+        }
+
+        val bottomDivider = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                strokeWidthPx
+            ).apply { setMargins(0, 0, 0, outerMarginPx) }
         }
 
         val scrollView = ScrollView(this).apply {
             isFocusable = false
             defaultFocusHighlightEnabled = false
-            background = boxBorder
+            setBackgroundColor(Color.WHITE)
             setPadding(24, 24, 24, 24)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
-            ).apply { setMargins(0, 0, 0, outerMarginPx) }
+            )
         }
 
         resultEdit = EditText(this).apply {
@@ -230,7 +241,10 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            ).apply {
+                // 기존 바깥 여백(outerMarginPx)에 같은 값을 더해 좌/우/바닥 여백을 2배로
+                setMargins(outerMarginPx, 0, outerMarginPx, outerMarginPx)
+            }
         }
 
         val gapPx = max(4, (6f * scale).roundToInt())
@@ -277,7 +291,9 @@ class MainActivity : Activity() {
 
         layout.addView(topBar)
         layout.addView(modelView)
+        layout.addView(topDivider)
         layout.addView(scrollView)
+        layout.addView(bottomDivider)
         layout.addView(btnRow)
         return layout
     }
