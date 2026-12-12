@@ -18,14 +18,16 @@ import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
@@ -45,6 +47,7 @@ import kotlin.math.roundToInt
 class MainActivity : Activity() {
     private var wavRecorder: WavRecorder? = null
     private var audioFile: File? = null
+    private var hasPendingAudio = false
     private var isProcessing = false
     private var isStartupCheckInProgress = false
     private var receivedText = ""
@@ -110,7 +113,7 @@ class MainActivity : Activity() {
         if (perms.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             requestPermissions(perms, 100)
         } else {
-            startInitialRecording()
+            prepareInitialState()
         }
     }
 
@@ -126,6 +129,12 @@ class MainActivity : Activity() {
             resultEdit.setText(currentText.ifEmpty { receivedText })
             resultEdit.visibility = View.VISIBLE
         }
+    }
+
+    private fun formatMainModelLabel(): String {
+        val lang = getSavedLanguage()
+        val langDisplay = if (lang.isEmpty()) "auto" else lang
+        return "Model: ${getSavedModel()} ($langDisplay)"
     }
 
     private fun buildMainPageLayout(): LinearLayout {
@@ -184,7 +193,7 @@ class MainActivity : Activity() {
         modelView = TextView(this).apply {
             isFocusable = false
             defaultFocusHighlightEnabled = false
-            text = "Model: " + getSavedModel()
+            text = formatMainModelLabel()
             textSize = 13f
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
@@ -192,7 +201,6 @@ class MainActivity : Activity() {
             setPadding(22, 0, 22, 18)
         }
 
-        // 가운데 텍스트 영역: 상자 테두리 없이 위/아래 경계선만 사용
         val topDivider = View(this).apply {
             setBackgroundColor(Color.BLACK)
             layoutParams = LinearLayout.LayoutParams(
@@ -242,7 +250,6 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                // 기존 바깥 여백(outerMarginPx)에 같은 값을 더해 좌/우/바닥 여백을 2배로
                 setMargins(outerMarginPx, 0, outerMarginPx, outerMarginPx)
             }
         }
@@ -300,7 +307,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        modelView.text = "Model: " + getSavedModel()
+        modelView.text = formatMainModelLabel()
         resultEdit.textSize = getSavedFontSize()
     }
 
@@ -346,6 +353,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun createEinkBoxDrawable(cornerDp: Float = 8f): GradientDrawable {
+        val scale = getSavedButtonFontSize() / 13.5f
+        val strokeWidthPx = max(1, (2f * scale).roundToInt())
+        return GradientDrawable().apply {
+            setColor(Color.WHITE)
+            setStroke(strokeWidthPx, Color.BLACK)
+            cornerRadius = cornerDp * scale
+        }
+    }
+
     private fun getDefaultBaseUrl(): String {
         return StringBuilder()
             .append("https://")
@@ -376,6 +393,22 @@ class MainActivity : Activity() {
     private fun getSavedModel(): String {
         return (getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
             .getString("groq_model", "whisper-large-v3-turbo") ?: "whisper-large-v3-turbo").trim()
+    }
+
+    private fun getSavedModelList(): List<String> {
+        val raw = getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getString("cached_models_list", "") ?: ""
+        val parsed = raw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+        val current = getSavedModel()
+        if (current.isNotEmpty() && !parsed.contains(current)) {
+            parsed.add(0, current)
+        }
+        return parsed.distinct()
+    }
+
+    private fun getSavedLanguage(): String {
+        return (getSharedPreferences("stt_prefs", Context.MODE_PRIVATE)
+            .getString("stt_language", "ko") ?: "ko").trim()
     }
 
     private fun getSavedStatusFontSize(): Float {
@@ -419,7 +452,8 @@ class MainActivity : Activity() {
 
     private fun checkReadyState(): Boolean {
         if (wavRecorder?.isRecording == true || isProcessing) return true
-        if (!isNetworkConnected() || getSavedApiKey().isEmpty()) {
+        val hasPerm = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm || !isNetworkConnected() || getSavedApiKey().isEmpty()) {
             updateStatus("연결상태확인", isError = true)
             return false
         }
@@ -427,15 +461,20 @@ class MainActivity : Activity() {
         return true
     }
 
-    // 앱 시작 시 자동 녹음되므로 Auto 버튼은 녹음 시작이 아니라
-    // 현재 녹음을 끝내고 STT 처리/저장/종료하는 버튼으로 동작한다.
+    // 대기 상태에서 누르면 녹음 시작, 녹음 중(또는 전송 실패 대기 중)에 누르면
+    // 녹음 완료 -> 전송 -> 수신(화면 미표시) -> 저장 -> 앱 종료
     private fun handleAutoButton() {
         if (isProcessing) return
 
-        if (wavRecorder?.isRecording == true || (audioFile?.exists() == true)) {
+        if (wavRecorder?.isRecording == true || (hasPendingAudio && audioFile?.exists() == true)) {
             processAudio(autoClose = true)
         } else {
-            updateStatus("녹음파일 없음", isError = true)
+            if (!checkReadyState()) return
+            receivedText = ""
+            resultEdit.setText("")
+            resultEdit.visibility = View.GONE
+            hasPendingAudio = false
+            startRecording()
         }
     }
 
@@ -449,28 +488,32 @@ class MainActivity : Activity() {
         receivedText = ""
         resultEdit.setText("")
         resultEdit.visibility = View.GONE
+        hasPendingAudio = false
         startRecording()
     }
 
     private fun handleSaveAndClose() {
         if (isProcessing) return
-        // 이 버튼은 중앙 입력 상자의 내용만 저장한다.
-        // STT 내부 수신값(receivedText)은 중앙 상자에 표시되지 않았다면 저장 대상으로 보지 않는다.
         val currentBoxText = if (resultEdit.visibility == View.VISIBLE) {
             resultEdit.text.toString().trim()
         } else {
             ""
         }
 
+        if (wavRecorder?.isRecording == true) {
+            handler.removeCallbacks(autoTimeoutRunnable)
+            wavRecorder?.stop()
+            wavRecorder = null
+        }
+
         if (currentBoxText.isNotEmpty()) {
+            hasPendingAudio = false
             saveTextAndExit(currentBoxText)
         } else {
             handler.removeCallbacksAndMessages(null)
-            if (wavRecorder?.isRecording == true) {
-                wavRecorder?.stop()
-                wavRecorder = null
-            }
+            hasPendingAudio = false
             audioFile?.delete()
+            audioFile = null
             finishAndRemoveTask()
         }
     }
@@ -480,6 +523,28 @@ class MainActivity : Activity() {
         onKeyCaptured = null
         settingsPageLayout.visibility = View.GONE
         mainPageLayout.visibility = View.VISIBLE
+    }
+
+    private fun createEinkSpinnerAdapter(items: List<String>, uiSize: Float): ArrayAdapter<String> {
+        return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                return (super.getView(position, convertView, parent) as TextView).apply {
+                    setTextColor(Color.BLACK)
+                    setBackgroundColor(Color.TRANSPARENT)
+                    textSize = uiSize
+                    setPadding(16, 14, 16, 14)
+                }
+            }
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                return (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                    setTextColor(Color.BLACK)
+                    setBackgroundColor(Color.WHITE)
+                    textSize = uiSize
+                    setPadding(24, 20, 24, 20)
+                }
+            }
+        }
     }
 
     private fun openSettingsPage() {
@@ -608,87 +673,144 @@ class MainActivity : Activity() {
         keyRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(10, 1) })
         keyRow.addView(toggleKeyBtn)
 
-        val modelLabel = TextView(this).apply {
-            text = "\n음성인식 모델 선택"
-            setTextColor(Color.BLACK)
-            textSize = uiSize
-        }
-
-        val currentModel = getSavedModel()
-        val radioGroup = RadioGroup(this)
-        val rbTurbo = RadioButton(this).apply {
-            text = "whisper-large-v3-turbo (빠름/추천)"
-            setTextColor(Color.BLACK)
-            textSize = uiSize
-            id = View.generateViewId()
-        }
-        val rbLarge = RadioButton(this).apply {
-            text = "whisper-large-v3 (고정밀)"
-            setTextColor(Color.BLACK)
-            textSize = uiSize
-            id = View.generateViewId()
-        }
-        val rbCustom = RadioButton(this).apply {
-            text = "직접 입력 (예: whisper-1)"
-            setTextColor(Color.BLACK)
-            textSize = uiSize
-            id = View.generateViewId()
-        }
-        radioGroup.addView(rbTurbo)
-        radioGroup.addView(rbLarge)
-        radioGroup.addView(rbCustom)
-
-        val customModelInput = EditText(this).apply {
-            hint = "모델명 직접 입력"
-            setTextColor(Color.BLACK)
-            textSize = uiSize
-        }
-
-        when (currentModel) {
-            "whisper-large-v3-turbo" -> radioGroup.check(rbTurbo.id)
-            "whisper-large-v3" -> radioGroup.check(rbLarge.id)
-            else -> {
-                radioGroup.check(rbCustom.id)
-                customModelInput.setText(currentModel)
-            }
-        }
-
+        // [모델 불러오기&연결테스트] 버튼 및 하단 상태/에러 메시지
         val testResultView = TextView(this).apply {
-            text = "▶ 테스트 버튼을 눌러 서버, 키, 모델을 확인하세요."
+            text = "▶ URL과 API Key 입력 후 [모델 불러오기 & 연결테스트]를 누르세요."
             setTextColor(Color.BLACK)
             textSize = uiSize
-            setPadding(0, 18, 0, 12)
+            setPadding(0, 10, 0, 14)
         }
 
-        val verifyBtn = createEinkButton("연결 및 모델 테스트", uiSize, 22, 12).apply {
+        val availableModels = getSavedModelList().toMutableList()
+        val modelAdapter = createEinkSpinnerAdapter(availableModels, uiSize)
+
+        val modelLabel = TextView(this).apply {
+            text = "음성인식 모델 선택"
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+            setPadding(0, 6, 0, 6)
+        }
+
+        val modelSpinner = Spinner(this).apply {
+            adapter = modelAdapter
+            background = createEinkBoxDrawable()
+            setPopupBackgroundDrawable(createEinkBoxDrawable(4f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            val savedIndex = availableModels.indexOf(getSavedModel())
+            if (savedIndex >= 0) setSelection(savedIndex)
+        }
+
+        val loadAndTestBtn = createEinkButton("모델 불러오기 & 연결테스트", uiSize, 20, 12).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 18, 0, 0) }
             setOnClickListener {
                 val testUrl = normalizeBaseUrl(urlInput.text.toString())
                 val testKey = keyInput.text.toString().replace(Regex("\\s+"), "")
-                val testModel = when (radioGroup.checkedRadioButtonId) {
-                    rbTurbo.id -> "whisper-large-v3-turbo"
-                    rbLarge.id -> "whisper-large-v3"
-                    else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
-                }
                 if (!isNetworkConnected()) {
-                    testResultView.text = "▶ 결과: 인터넷 연결이 끊겨 있습니다."
+                    testResultView.text = "▶ 실패: 인터넷 연결이 끊겨 있습니다."
                     return@setOnClickListener
                 }
                 if (testKey.isEmpty()) {
-                    testResultView.text = "▶ 결과: API Key를 먼저 입력하세요."
+                    testResultView.text = "▶ 실패: API Key를 먼저 입력하세요."
                     return@setOnClickListener
                 }
-                testResultView.text = "▶ 확인중... ($testModel)"
+
+                isEnabled = false
+                testResultView.text = "▶ 연결 확인 및 모델 목록 불러오는 중..."
+                val previouslySelected = modelSpinner.selectedItem?.toString() ?: getSavedModel()
+
                 Thread {
-                    val res = verifyApiKeyAndModel(testUrl, testKey, testModel)
-                    runOnUiThread { testResultView.text = res }
+                    val fetchResult = fetchAvailableModels(testUrl, testKey)
+                    runOnUiThread {
+                        isEnabled = true
+                        testResultView.text = fetchResult.message
+                        if (fetchResult.models.isNotEmpty()) {
+                            availableModels.clear()
+                            availableModels.addAll(fetchResult.models)
+                            modelAdapter.notifyDataSetChanged()
+
+                            val preferredIndex = when {
+                                availableModels.contains(previouslySelected) -> availableModels.indexOf(previouslySelected)
+                                availableModels.contains("whisper-large-v3-turbo") -> availableModels.indexOf("whisper-large-v3-turbo")
+                                availableModels.contains("whisper-1") -> availableModels.indexOf("whisper-1")
+                                else -> 0
+                            }
+                            modelSpinner.setSelection(preferredIndex)
+                        }
+                    }
                 }.start()
             }
+        }
+
+        // 언어 선택 드롭박스 (기본값: 한국어)
+        val langLabel = TextView(this).apply {
+            text = "\n음성인식 언어 선택 (기본값: 한국어)"
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+            setPadding(0, 4, 0, 6)
+        }
+
+        val langPresets = listOf(
+            "한국어 (ko)" to "ko",
+            "영어 (en)" to "en",
+            "일본어 (ja)" to "ja",
+            "중국어 (zh)" to "zh",
+            "스페인어 (es)" to "es",
+            "프랑스어 (fr)" to "fr",
+            "독일어 (de)" to "de",
+            "자동 감지 (언어 미지정)" to "",
+            "직접 입력 (ISO 코드)" to "__custom__"
+        )
+        val langLabels = langPresets.map { it.first }
+        val langAdapter = createEinkSpinnerAdapter(langLabels, uiSize)
+
+        val customLangInput = EditText(this).apply {
+            hint = "언어 코드 직접 입력 (예: ko, en, vi, th)"
+            setTextColor(Color.BLACK)
+            textSize = uiSize
+            isSingleLine = true
+            visibility = View.GONE
+        }
+
+        val langSpinner = Spinner(this).apply {
+            adapter = langAdapter
+            background = createEinkBoxDrawable()
+            setPopupBackgroundDrawable(createEinkBoxDrawable(4f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val savedLang = getSavedLanguage()
+        val matchedLangIdx = langPresets.indexOfFirst { it.second == savedLang }
+        if (matchedLangIdx >= 0) {
+            langSpinner.setSelection(matchedLangIdx)
+            customLangInput.visibility = View.GONE
+        } else {
+            langSpinner.setSelection(langPresets.lastIndex)
+            customLangInput.setText(savedLang)
+            customLangInput.visibility = View.VISIBLE
+        }
+
+        langSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val code = langPresets[position].second
+                customLangInput.visibility = if (code == "__custom__") View.VISIBLE else View.GONE
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
         val sizeHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 20, 0, 6)
+            setPadding(0, 22, 0, 6)
         }
 
         val sizeSectionLabel = TextView(this).apply {
@@ -774,18 +896,12 @@ class MainActivity : Activity() {
             textSize = uiSize
         }
 
-        val keyDisplayBorder = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            setStroke(strokeWidthPx, Color.BLACK)
-            cornerRadius = 8f * scale
-        }
-
         val keyDisplayBox = TextView(this).apply {
             text = formatKeyName(pendingKeyCode)
             setTextColor(Color.BLACK)
             textSize = uiSize
             gravity = Gravity.CENTER
-            background = keyDisplayBorder
+            background = createEinkBoxDrawable()
             setPadding(12, 8, 12, 8)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -794,7 +910,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 urlInput.clearFocus()
                 keyInput.clearFocus()
-                customModelInput.clearFocus()
+                customLangInput.clearFocus()
                 statusSizeInput.clearFocus()
                 bodySizeInput.clearFocus()
                 buttonSizeInput.clearFocus()
@@ -818,11 +934,17 @@ class MainActivity : Activity() {
         savePageBtn.setOnClickListener {
             val newUrl = normalizeBaseUrl(urlInput.text.toString())
             val newKey = keyInput.text.toString().replace(Regex("\\s+"), "")
-            val newModel = when (radioGroup.checkedRadioButtonId) {
-                rbTurbo.id -> "whisper-large-v3-turbo"
-                rbLarge.id -> "whisper-large-v3"
-                else -> customModelInput.text.toString().trim().ifEmpty { "whisper-large-v3-turbo" }
+            val newModel = (modelSpinner.selectedItem?.toString() ?: getSavedModel())
+                .trim()
+                .ifEmpty { "whisper-large-v3-turbo" }
+
+            val selectedLangCode = langPresets[langSpinner.selectedItemPosition].second
+            val newLanguage = if (selectedLangCode == "__custom__") {
+                customLangInput.text.toString().trim().lowercase(Locale.ROOT).ifEmpty { "ko" }
+            } else {
+                selectedLangCode
             }
+
             val newStatusSize = (statusSizeInput.text.toString().trim().toFloatOrNull() ?: 23f).coerceIn(10f, 50f)
             val newBodySize = (bodySizeInput.text.toString().trim().toFloatOrNull() ?: 18f).coerceIn(10f, 50f)
             val newButtonSize = (buttonSizeInput.text.toString().trim().toFloatOrNull() ?: 13.5f).coerceIn(8f, 36f)
@@ -831,6 +953,8 @@ class MainActivity : Activity() {
                 .putString("api_base_url", newUrl)
                 .putString("groq_api_key", newKey)
                 .putString("groq_model", newModel)
+                .putString("cached_models_list", availableModels.joinToString("\n"))
+                .putString("stt_language", newLanguage)
                 .putFloat("status_font_size", newStatusSize)
                 .putFloat("body_font_size", newBodySize)
                 .putFloat("button_font_size", newButtonSize)
@@ -840,7 +964,7 @@ class MainActivity : Activity() {
             refreshMainPageUI()
             closeSettingsPage()
             if (wavRecorder?.isRecording != true && !isProcessing) {
-                startInitialRecording()
+                prepareInitialState()
             }
         }
 
@@ -848,11 +972,13 @@ class MainActivity : Activity() {
         container.addView(urlRow)
         container.addView(keyLabel)
         container.addView(keyRow)
-        container.addView(modelLabel)
-        container.addView(radioGroup)
-        container.addView(customModelInput)
+        container.addView(loadAndTestBtn)
         container.addView(testResultView)
-        container.addView(verifyBtn)
+        container.addView(modelLabel)
+        container.addView(modelSpinner)
+        container.addView(langLabel)
+        container.addView(langSpinner)
+        container.addView(customLangInput)
         container.addView(sizeHeaderRow)
         container.addView(statusSizeRow)
         container.addView(bodySizeRow)
@@ -876,31 +1002,90 @@ class MainActivity : Activity() {
         settingsPageLayout.visibility = View.VISIBLE
     }
 
-    private fun verifyApiKeyAndModel(baseUrl: String, apiKey: String, modelName: String): String {
+    private data class ModelFetchResult(
+        val models: List<String>,
+        val message: String
+    )
+
+    private fun isAudioModelId(id: String): Boolean {
+        val lower = id.lowercase(Locale.ROOT)
+        return lower.contains("whisper") ||
+            lower.contains("transcribe") ||
+            lower.contains("stt") ||
+            lower.contains("asr") ||
+            lower.contains("audio")
+    }
+
+    private fun fetchAvailableModels(baseUrl: String, apiKey: String): ModelFetchResult {
+        return try {
+            val url = URL(baseUrl + "models")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 10000
+                setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { BufferedReader(InputStreamReader(it, "UTF-8")).use { r -> r.readText() } } ?: ""
+
+            when (code) {
+                200 -> {
+                    val dataArray = JSONObject(body).optJSONArray("data")
+                    val rawIds = mutableListOf<String>()
+                    if (dataArray != null) {
+                        for (i in 0 until dataArray.length()) {
+                            val id = dataArray.optJSONObject(i)?.optString("id", "")?.trim() ?: ""
+                            if (id.isNotEmpty()) rawIds.add(id)
+                        }
+                    }
+                    val distinctIds = rawIds.distinct()
+                    val audioModels = distinctIds.filter { isAudioModelId(it) }.sorted()
+                    val otherModels = distinctIds.filterNot { isAudioModelId(it) }.sorted()
+                    val sorted = audioModels + otherModels
+
+                    if (sorted.isEmpty()) {
+                        ModelFetchResult(emptyList(), "▶ 실패: 사용 가능한 모델 목록이 비어 있습니다.")
+                    } else {
+                        ModelFetchResult(sorted, "▶ 연결 성공! 사용 가능한 모델 ${sorted.size}개를 불러왔습니다.")
+                    }
+                }
+                401 -> ModelFetchResult(emptyList(), "▶ 실패: API 키가 유효하지 않음 (401)")
+                404 -> ModelFetchResult(emptyList(), "▶ 실패: 서버 주소(URL)를 찾을 수 없음 (404)")
+                else -> ModelFetchResult(emptyList(), "▶ 실패: 서버 응답 오류 (HTTP $code)")
+            }
+        } catch (e: Exception) {
+            ModelFetchResult(emptyList(), "▶ 실패: 네트워크/서버 오류 (${e.message})")
+        }
+    }
+
+    private fun verifyApiKeyAndModel(baseUrl: String, apiKey: String, modelName: String): Boolean {
         return try {
             val url = URL(baseUrl + "models/" + modelName)
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10000
                 readTimeout = 10000
-                setRequestProperty("Authorization", "Bearer " + apiKey)
+                setRequestProperty("Authorization", "Bearer $apiKey")
             }
             val code = conn.responseCode
-            when (code) {
-                200 -> "▶ 사용 가능! ($modelName 정상)"
-                401 -> "▶ 실패: API 키가 유효하지 않음 (401)"
-                404 -> "▶ 실패: 경로 또는 모델명을 찾을 수 없음 (404)"
-                else -> "▶ 실패: 서버 응답 오류 (HTTP $code)"
+            if (code == 200) {
+                true
+            } else if (code == 404) {
+                val listResult = fetchAvailableModels(baseUrl, apiKey)
+                listResult.models.contains(modelName)
+            } else {
+                false
             }
-        } catch (e: Exception) {
-            "▶ 실패: 네트워크 오류 (${e.message})"
+        } catch (_: Exception) {
+            false
         }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            startInitialRecording()
+            prepareInitialState()
         } else {
             updateStatus("연결상태확인", isError = true)
             handler.removeCallbacks(netWatchRunnable)
@@ -908,14 +1093,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startInitialRecording() {
+    private fun prepareInitialState() {
         if (wavRecorder?.isRecording == true || isProcessing) return
         handler.removeCallbacks(netWatchRunnable)
         attemptStartWhenReady()
     }
 
-    // 앱 시작 시 연결 상태를 먼저 확인한다. 모든 조건이 정상일 때만 자동 녹음을 시작한다.
-    // 실패한 경우에는 동일한 안내 문구만 표시하고 일정 간격으로 재확인한다.
+    // 앱 시작 시 연결/권한/모델을 확인하고 정상일 때만 '준비완료(대기)' 상태로 전환한다.
     private fun attemptStartWhenReady() {
         if (wavRecorder?.isRecording == true || isProcessing || isStartupCheckInProgress) return
 
@@ -934,15 +1118,14 @@ class MainActivity : Activity() {
         val modelName = getSavedModel()
 
         Thread {
-            val result = verifyApiKeyAndModel(baseUrl, apiKey, modelName)
+            val isReady = verifyApiKeyAndModel(baseUrl, apiKey, modelName)
             runOnUiThread {
                 isStartupCheckInProgress = false
                 if (wavRecorder?.isRecording == true || isProcessing || isFinishing) return@runOnUiThread
 
-                if (result.startsWith("▶ 사용 가능!")) {
+                if (isReady) {
                     handler.removeCallbacks(netWatchRunnable)
                     updateStatus("준비완료", isError = false)
-                    startRecording()
                 } else {
                     updateStatus("연결상태확인", isError = true)
                     handler.removeCallbacks(netWatchRunnable)
@@ -956,6 +1139,7 @@ class MainActivity : Activity() {
         if (wavRecorder?.isRecording == true) return
         val file = File(cacheDir, "voice_record.wav")
         audioFile = file
+        hasPendingAudio = false
         val rec = WavRecorder(file)
         if (rec.start()) {
             wavRecorder = rec
@@ -975,7 +1159,6 @@ class MainActivity : Activity() {
             return
         }
 
-        // 녹음/파일/설정은 건드리지 않고 중앙 텍스트만 비운다.
         receivedText = ""
         resultEdit.setText("")
         resultEdit.visibility = View.GONE
@@ -983,29 +1166,27 @@ class MainActivity : Activity() {
         if (wavRecorder?.isRecording == true) {
             updateStatus("녹음중..")
         } else {
-            updateStatus("준비완료")
+            // 녹음 중이 아닐 때는 미전송 임시 파일 상태를 초기화해 Auto 버튼으로 새 녹음을 시작할 수 있게 함
+            hasPendingAudio = false
+            audioFile?.delete()
+            audioFile = null
+            checkReadyState()
         }
     }
 
     private fun processAudio(autoClose: Boolean) {
         if (isProcessing) return
 
-        // 먼저 녹음을 종료한다. 네트워크/API 오류가 있어도 녹음이 계속 켜져 있지 않으며,
-        // 생성된 파일은 남겨 두어 Auto 버튼을 다시 눌러 재전송할 수 있다.
         if (wavRecorder?.isRecording == true) {
             handler.removeCallbacks(autoTimeoutRunnable)
             wavRecorder?.stop()
             wavRecorder = null
-        }
-
-        // 이미 STT 결과가 있는 상태에서 Auto 처리 요청이 다시 들어오면 저장 후 종료한다.
-        if (receivedText.isNotEmpty() && autoClose) {
-            saveTextAndExit(receivedText)
-            return
+            hasPendingAudio = true
         }
 
         val file = audioFile
-        if (file == null || !file.exists() || file.length() < 500) {
+        if (!hasPendingAudio || file == null || !file.exists() || file.length() < 500) {
+            hasPendingAudio = false
             updateStatus("녹음파일 없음", isError = true)
             return
         }
@@ -1025,27 +1206,33 @@ class MainActivity : Activity() {
         updateStatus("전송중..")
         val baseUrl = getSavedBaseUrl()
         val modelName = getSavedModel()
+        val language = getSavedLanguage()
 
         Thread {
             try {
-                val rawText = uploadToWhisperApi(baseUrl, file, apiKey, modelName)
+                val rawText = uploadToWhisperApi(baseUrl, file, apiKey, modelName, language)
                 val formattedText = formatSentencesWithDoubleSpace(rawText)
                 runOnUiThread {
                     isProcessing = false
                     if (formattedText.isNotEmpty()) {
+                        hasPendingAudio = false
                         receivedText = formattedText
 
                         if (autoClose) {
-                            // 자동 처리에서는 수신 텍스트를 중앙 박스에 표시하지 않는다.
                             resultEdit.setText("")
                             resultEdit.visibility = View.GONE
                             saveTextAndExit(formattedText)
                         } else {
+                            file.delete()
+                            audioFile = null
                             resultEdit.setText(formattedText)
                             resultEdit.visibility = View.VISIBLE
                             updateStatus("수신 완료!")
                         }
                     } else {
+                        hasPendingAudio = false
+                        file.delete()
+                        audioFile = null
                         updateStatus("내용없음", isError = true)
                     }
                 }
@@ -1062,9 +1249,25 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun uploadToWhisperApi(baseUrl: String, file: File, apiKey: String, modelName: String): String {
+    private fun getPromptForLanguage(language: String): String {
+        return when (language.lowercase(Locale.ROOT)) {
+            "ko" -> "안녕하세요. 오늘 할 일을 말씀드리겠습니다. 문장이 끝날 때마다 마침표를 찍어주세요."
+            "en" -> "Hello. Please transcribe accurately and punctuate each sentence properly."
+            "ja" -> "こんにちは。今日やることをお話しします。文末には句点をつけてください。"
+            "zh" -> "你好。请准确转录并加上标点符号。"
+            else -> ""
+        }
+    }
+
+    private fun uploadToWhisperApi(
+        baseUrl: String,
+        file: File,
+        apiKey: String,
+        modelName: String,
+        language: String
+    ): String {
         val boundary = "----VoiceToTxtBoundary" + System.currentTimeMillis()
-        val promptText = "안녕하세요. 오늘 할 일을 말씀드리겠습니다. 문장이 끝날 때마다 마침표를 찍어주세요."
+        val promptText = getPromptForLanguage(language)
         val url = URL(baseUrl + "audio/transcriptions")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -1073,24 +1276,28 @@ class MainActivity : Activity() {
             useCaches = false
             connectTimeout = 15000
             readTimeout = 30000
-            setRequestProperty("Authorization", "Bearer " + apiKey)
-            setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary)
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         }
 
         DataOutputStream(conn.outputStream).use { out ->
-            out.writeBytes("--" + boundary + "\r\n")
+            out.writeBytes("--$boundary\r\n")
             out.writeBytes("Content-Disposition: form-data; name=\"model\"\r\n\r\n")
-            out.writeBytes(modelName + "\r\n")
+            out.writeBytes("$modelName\r\n")
 
-            out.writeBytes("--" + boundary + "\r\n")
-            out.writeBytes("Content-Disposition: form-data; name=\"language\"\r\n\r\n")
-            out.writeBytes("ko\r\n")
+            if (language.isNotEmpty()) {
+                out.writeBytes("--$boundary\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"language\"\r\n\r\n")
+                out.writeBytes("$language\r\n")
+            }
 
-            out.writeBytes("--" + boundary + "\r\n")
-            out.writeBytes("Content-Disposition: form-data; name=\"prompt\"\r\n\r\n")
-            out.write((promptText + "\r\n").toByteArray(Charsets.UTF_8))
+            if (promptText.isNotEmpty()) {
+                out.writeBytes("--$boundary\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"prompt\"\r\n\r\n")
+                out.write((promptText + "\r\n").toByteArray(Charsets.UTF_8))
+            }
 
-            out.writeBytes("--" + boundary + "\r\n")
+            out.writeBytes("--$boundary\r\n")
             out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n")
             out.writeBytes("Content-Type: audio/wav\r\n\r\n")
 
@@ -1101,7 +1308,7 @@ class MainActivity : Activity() {
                     out.write(buf, 0, len)
                 }
             }
-            out.writeBytes("\r\n--" + boundary + "--\r\n")
+            out.writeBytes("\r\n--$boundary--\r\n")
             out.flush()
         }
 
@@ -1109,10 +1316,10 @@ class MainActivity : Activity() {
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val response = BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
         if (code !in 200..299) {
-            throw RuntimeException("HTTP " + code)
+            throw RuntimeException("HTTP $code")
         }
         val resultText = JSONObject(response).optString("text", "").trim()
-        return if (resultText == promptText) "" else resultText
+        return if (promptText.isNotEmpty() && resultText == promptText) "" else resultText
     }
 
     private fun formatSentencesWithDoubleSpace(raw: String): String {
@@ -1143,6 +1350,7 @@ class MainActivity : Activity() {
 
             targetFile.writeText(text + "\n")
             audioFile?.delete()
+            audioFile = null
             Toast.makeText(this, "저장됨: " + targetFile.name, Toast.LENGTH_SHORT).show()
             finishAndRemoveTask()
         } catch (_: Exception) {
